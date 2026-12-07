@@ -198,7 +198,7 @@
         clearTimeout(slow);
         typing.remove();
         history.pop();
-        addMsg("bot", "연결이 원활하지 않습니다. 위 카드로 견적을 요청하시거나 전화 " + PHONE + "로 문의해 주세요.");
+        addMsg("bot", "잠시 연결이 원활하지 않아요. 위 견적 카드는 그대로 보내실 수 있고, 접수 후 궁금한 점도 함께 문의하실 수 있어요. 급하시면 " + PHONE + "로 연락 주세요.");
       })
       .then(function () {
         busy = false;
@@ -357,6 +357,16 @@
           resetButton();
         });
     };
+
+    // 카드 칸에서 Enter를 눌러도 바로 접수되지 않게 한다 (다음 칸으로 이동). 접수는 '견적 요청하기' 버튼으로만.
+    form.addEventListener("keydown", function (e) {
+      var t = e.target;
+      if (e.key !== "Enter" || e.isComposing || !t || t.tagName !== "INPUT" || t.type === "checkbox") return;
+      e.preventDefault();
+      var fields = Array.prototype.filter.call(form.querySelectorAll("input,textarea"), function (n) { return n !== hp && n.type !== "checkbox"; });
+      var next = fields[fields.indexOf(t) + 1];
+      if (next) next.focus();
+    });
 
     log.appendChild(form);
 
