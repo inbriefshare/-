@@ -109,7 +109,7 @@ export default async function handler(req, res) {
     });
 
     if (response.stop_reason === "refusal") {
-      record(FALLBACK_REPLY);
+      record(FALLBACK_REPLY + " (안전 필터로 답변 거절됨)");
       return res.status(200).json({ reply: FALLBACK_REPLY });
     }
 
@@ -153,7 +153,7 @@ export default async function handler(req, res) {
     }
 
     const reply = text || FALLBACK_REPLY;
-    record(reply);
+    record(text ? reply : `${reply} (모델 답이 비어 있음: ${response.stop_reason})`);
     return res.status(200).json({ reply });
   } catch (error) {
     if (error instanceof Anthropic.RateLimitError) {
@@ -165,7 +165,9 @@ export default async function handler(req, res) {
     } else {
       console.error(error);
     }
-    record("(오류로 답변하지 못함)");
+    // 시트에서 원인을 바로 볼 수 있게 오류 종류를 함께 남긴다 (키·메시지 본문은 남기지 않음)
+    const why = error instanceof Anthropic.APIError ? `API ${error.status ?? "연결"} ${error.constructor.name}` : String(error?.name || "Error");
+    record(`(오류로 답변하지 못함: ${why})`);
     return res.status(200).json({ reply: FALLBACK_REPLY, error: true });
   }
 }
