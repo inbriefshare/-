@@ -88,11 +88,27 @@ export default async function handler(req, res) {
     v3: "3권(안전사고 발생 시 대처요령·건강한 노인일자리 활동 편)",
   };
   const product = PRODUCT_NOTE[req.body?.context?.product];
-  const system = product
-    ? `${SYSTEM_PROMPT}
+  // 화면 상태(견적 접수 여부, 카드에 이미 적은 칸)를 지침 맨 아래에 붙인다. 챗봇이 접수 뒤에도 카드 입력을 권하는 일을 막는다.
+  const ctx = req.body?.context || {};
+  const FIELD = { org: "소속 기관", name: "담당자 성함", phone: "연락처", email: "이메일", qty: "권수" };
+  const filled = Array.isArray(ctx.filled) ? ctx.filled.filter((f) => FIELD[f]).map((f) => FIELD[f]) : [];
+  const quoteNo = typeof ctx.submitted === "string" && /^Q-[\w-]{1,30}$/.test(ctx.submitted) ? ctx.submitted : "";
+  const state = [];
+  if (product) {
+    state.push(`- 이 방문자는 페이지에서 ${product} 견적 버튼을 누르고 들어왔습니다. 권수를 물을 때 이 권을 먼저 제안하되, 다른 권도 함께 주문할 수 있다고 안내합니다. 방문자가 다른 권의 수량만 말하면 이 권은 0권입니다. 수량은 방문자가 권을 짚어 말한 대로만 넣습니다.`);
+  }
+  if (quoteNo) {
+    state.push(`- 이 방문자는 이미 견적 요청을 접수했습니다(접수번호 ${quoteNo}). 담당자가 택배비를 포함한 최종 견적서를 이메일로 보낼 예정입니다. 3-1번대로 답합니다.`);
+  } else if (filled.length) {
+    const missing = Object.values(FIELD).filter((f) => !filled.includes(f));
+    state.push(`- 아직 접수 전입니다. 카드에 적은 칸: ${filled.join(", ")}. ${missing.length ? `빈 칸: ${missing.join(", ")}.` : "필수 칸을 모두 적었으니 '견적 요청하기'만 누르면 됩니다."}`);
+  } else {
+    state.push("- 아직 접수 전이고 카드에 적은 칸이 없습니다.");
+  }
+  const system = `${SYSTEM_PROMPT}
 
-# 참고: 이 방문자는 페이지에서 ${product} 견적 버튼을 누르고 들어왔습니다. 권수를 물을 때 이 권을 먼저 제안하되, 다른 권도 함께 주문할 수 있다고 안내합니다. 방문자가 다른 권의 수량만 말하면 이 권은 0권입니다. 수량은 방문자가 권을 짚어 말한 대로만 넣습니다.`
-    : SYSTEM_PROMPT;
+# 현재 상태 (화면에서 자동으로 알려 주는 정보)
+${state.join("\n")}`;
   // 미리보기 배포에서 qa- 로 시작하는 시험 대화는 시트에 남기지 않는다 (예상 질문 점검용)
   const skipLog = process.env.VERCEL_ENV !== "production" && sessionId.startsWith("qa-");
   const record = (bot, form) => !skipLog && waitUntil(logToSheet({ type: "chat", sessionId, user: userText, bot, form }));

@@ -96,6 +96,7 @@
   var mounted = false;
   var pending = null; // mount 전에 open()이 불리면 기억해 둔다
   var preferred = ""; // 페이지에서 고르고 들어온 권 (v1|v2|v3)
+  var submittedQuote = ""; // 이 창에서 접수한 견적 번호. 챗봇이 접수 뒤에 다시 카드 입력을 권하지 않게 서버에 알린다
   var lastFocus = null;
   var busy = false;
   var ready = false; // 처음 화면을 다 그린 뒤 true
@@ -178,7 +179,7 @@
     fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: history, sessionId: sessionId, context: preferred ? { product: preferred } : undefined }),
+      body: JSON.stringify({ messages: history, sessionId: sessionId, context: { product: preferred || undefined, submitted: submittedQuote || undefined, filled: card ? card.filled() : [] } }),
     })
       .then(function (r) { return r.json(); })
       .then(function (data) {
@@ -340,11 +341,12 @@
       })
         .then(function (d) {
           if (d && d.ok && d.quoteNo) {
+            submittedQuote = d.quoteNo;
             form.remove();
             card = null;
             addMsg("bot", "견적 요청이 접수되었습니다. (접수번호 " + d.quoteNo + ", 도서 금액 " + won(d.quote.itemsTotal) + "원)\n담당자가 택배비를 포함한 최종 견적서를 " + d.email + "(으)로 보내드리겠습니다. 급하시면 " + PHONE + "로 연락 주세요.");
             var again = el("button", { type: "button", class: "scb-again" }, "다른 견적 요청하기");
-            again.onclick = function () { again.remove(); newCard(); card.show(); card.focus(); };
+            again.onclick = function () { again.remove(); submittedQuote = ""; newCard(); card.show(); card.focus(); };
             log.appendChild(again);
             log.scrollTop = log.scrollHeight;
           } else {
@@ -392,6 +394,15 @@
       focus: function (product) {
         var t = !org.value ? org : product && qty[product] ? qty[product] : !name.value ? name : !phone.value ? phone : !email.value ? email : qty.v1;
         t.focus({ preventScroll: true });
+      },
+      filled: function () {
+        var f = [];
+        if (org.value.trim()) f.push("org");
+        if (name.value.trim()) f.push("name");
+        if (phone.value.trim()) f.push("phone");
+        if (email.value.trim()) f.push("email");
+        for (var k in qty) if (Number(qty[k].value) > 0) { f.push("qty"); break; }
+        return f;
       },
       focusConsent: function () { cc.focus(); },
       setConsent: function (v) { cc.checked = v; },
