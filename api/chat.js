@@ -18,12 +18,15 @@ const TOOLS = [
   {
     name: "submit_quote_request",
     description:
-      "소속 기관, 이메일, 권별 수량을 대화로 모두 받았을 때 호출한다. 담당자 이름·연락처는 묻지 않는다. 화면 위 견적 카드에 값이 채워지고 방문자가 '견적 요청하기'를 누르면 접수된다. 대화에서 들은 값만 넣고 지어내지 않는다.",
+      "소속 기관, 담당자 성함, 연락처, 이메일, 권별 수량을 대화로 모두 받았을 때 호출한다. 기타 문의사항을 말했으면 memo에 넣는다. 화면 위 견적 카드에 값이 채워지고 방문자가 '견적 요청하기'를 누르면 접수된다. 대화에서 들은 값만 넣고 지어내지 않는다.",
     input_schema: {
       type: "object",
       properties: {
         org: { type: "string", description: "소속 기관명" },
+        name: { type: "string", description: "담당자 성함" },
+        phone: { type: "string", description: "담당자 연락처 (전화번호)" },
         email: { type: "string", description: "견적서를 받을 이메일" },
+        memo: { type: "string", description: "기타 문의사항 (납품 희망일, 배송지 등). 말하지 않았으면 비워 둔다" },
         v1: { type: "integer", description: "1권 권수 (없으면 0)" },
         v2: { type: "integer", description: "2권 권수 (없으면 0)" },
         v3: { type: "integer", description: "3권 권수 (없으면 0)" },
@@ -32,7 +35,7 @@ const TOOLS = [
   },
 ];
 const FORM_REPLY = "말씀해 주신 내용을 위 견적 카드에 채워 두었어요. 확인하시고 '견적 요청하기'를 눌러 주세요.";
-const FALLBACK_REPLY = `죄송합니다. 지금은 답변을 드리기 어렵습니다. 위 카드로 견적을 요청하시거나 전화(${PHONE})로 문의해 주세요.`;
+const FALLBACK_REPLY = `이 내용은 담당자가 직접 안내해 드릴게요. 위 견적 카드를 보내 주시면 접수 후 궁금한 점도 함께 문의하실 수 있어요. 카드의 기타 문의사항 칸에 적어 주셔도 되고, 급하시면 전화(${PHONE})로 연락 주세요.`;
 
 // 같은 인스턴스 안에서의 간단한 사용 제한 (IP당 10분에 40회)
 const hits = new Map();
@@ -106,7 +109,7 @@ export default async function handler(req, res) {
     });
 
     if (response.stop_reason === "refusal") {
-      record(FALLBACK_REPLY);
+      record(FALLBACK_REPLY + " (안전 필터로 답변 거절됨)");
       return res.status(200).json({ reply: FALLBACK_REPLY });
     }
 
@@ -150,7 +153,7 @@ export default async function handler(req, res) {
     }
 
     const reply = text || FALLBACK_REPLY;
-    record(reply);
+    record(text ? reply : `${reply} (모델 답이 비어 있음: ${response.stop_reason})`);
     return res.status(200).json({ reply });
   } catch (error) {
     if (error instanceof Anthropic.RateLimitError) {
@@ -162,7 +165,9 @@ export default async function handler(req, res) {
     } else {
       console.error(error);
     }
-    record("(오류로 답변하지 못함)");
+    // 시트에서 원인을 바로 볼 수 있게 오류 종류를 함께 남긴다 (키·메시지 본문은 남기지 않음)
+    const why = error instanceof Anthropic.APIError ? `API ${error.status ?? "연결"} ${error.constructor.name}` : String(error?.name || "Error");
+    record(`(오류로 답변하지 못함: ${why})`);
     return res.status(200).json({ reply: FALLBACK_REPLY, error: true });
   }
 }

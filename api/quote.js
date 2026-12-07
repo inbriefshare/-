@@ -10,6 +10,7 @@ import { logToSheet, SESSION_RE } from "./_sheet.js";
 // 필요한 환경변수: NAVER_SMTP_USER(예: mango4024@naver.com), NAVER_SMTP_PASS(애플리케이션 비밀번호)
 // 선택: STAMP_PNG_BASE64(직인 PNG를 base64로), QUOTE_BCC(사본 받을 주소, 기본은 보내는 주소)
 
+const PHONE_RE = /^[0-9+()\-.\s]{9,20}$/;
 const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]+$/;
 
 // 같은 인스턴스 안에서의 간단한 발송 제한 (IP당 10분에 3건, 인스턴스당 하루 100건)
@@ -106,9 +107,12 @@ export default async function handler(req, res) {
     name: clean(body.customer?.name, 30),
     phone: clean(body.customer?.phone, 20),
     email: clean(body.customer?.email, 100),
+    memo: String(body.customer?.memo ?? "").replace(/\r\n?/g, "\n").replace(/[\t\v\f]/g, " ").trim().slice(0, 500),
   };
   const missing = [];
   if (!customer.org) missing.push("소속 기관");
+  if (!customer.name) missing.push("담당자 성함");
+  if (!PHONE_RE.test(customer.phone) || (customer.phone.match(/\d/g) || []).length < 9) missing.push("연락처");
   if (!EMAIL_RE.test(customer.email)) missing.push("이메일");
   if (quote.totalQty === 0) missing.push("권수");
   if (missing.length) {
@@ -139,7 +143,7 @@ export default async function handler(req, res) {
     quote: { ...summary(quote), boxes: quote.boxes, suggestedShipping: quote.shipping },
     mailed,
   });
-  console.log("quote request", quoteNo, customer.org, quote.totalQty, quote.total, { recorded, mailed });
+  console.log("quote request", quoteNo, customer.org, customer.name, quote.totalQty, quote.total, { recorded, mailed });
 
   if (!recorded && !mailed) {
     return res.status(502).json({
