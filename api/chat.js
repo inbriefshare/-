@@ -18,12 +18,15 @@ const TOOLS = [
   {
     name: "submit_quote_request",
     description:
-      "소속 기관, 이메일, 권별 수량을 대화로 모두 받았을 때 호출한다. 담당자 이름·연락처는 묻지 않는다. 화면 위 견적 카드에 값이 채워지고 방문자가 '견적 요청하기'를 누르면 접수된다. 대화에서 들은 값만 넣고 지어내지 않는다.",
+      "소속 기관, 담당자 성함, 연락처, 이메일, 권별 수량을 대화로 모두 받았을 때 호출한다. 기타 문의사항을 말했으면 memo에 넣는다. 화면 위 견적 카드에 값이 채워지고 방문자가 '견적 요청하기'를 누르면 접수된다. 대화에서 들은 값만 넣고 지어내지 않는다.",
     input_schema: {
       type: "object",
       properties: {
         org: { type: "string", description: "소속 기관명" },
+        name: { type: "string", description: "담당자 성함" },
+        phone: { type: "string", description: "담당자 연락처 (전화번호)" },
         email: { type: "string", description: "견적서를 받을 이메일" },
+        memo: { type: "string", description: "기타 문의사항 (납품 희망일, 배송지 등). 말하지 않았으면 비워 둔다" },
         v1: { type: "integer", description: "1권 권수 (없으면 0)" },
         v2: { type: "integer", description: "2권 권수 (없으면 0)" },
         v3: { type: "integer", description: "3권 권수 (없으면 0)" },

@@ -15,11 +15,11 @@
 
   var BLUE = "#2454CC";
   var NAME = "워크북 견적 도우미";
-  var TAGLINE = "소속·이메일·권수를 알려 주시면 견적서를 보내드려요";
+  var TAGLINE = "기관·담당자·연락처·권수를 알려 주시면 견적서를 보내드려요";
   var GREETING =
-    "안녕하세요, 도서출판 상상력놀이터 워크북 견적 도우미예요. 아래 카드에 소속 기관, 견적서 받을 이메일, 필요한 권수를 적어 주시면 담당자가 확인해 견적서를 보내드려요.";
+    "안녕하세요, 도서출판 상상력놀이터 워크북 견적 도우미예요. 아래 카드에 소속 기관, 담당자 성함과 연락처, 견적서 받을 이메일, 필요한 권수를 적어 주시면 담당자가 확인해 견적서를 보내드려요.";
   var CONSENT_TEXT =
-    "[필수] 개인정보 수집·이용 동의: 견적 발송을 위해 소속 기관, 이메일과 대화 내용을 수집·저장하며, 목적 달성 후 지체 없이 파기합니다.";
+    "[필수] 개인정보 수집·이용 동의: 견적 발송과 연락을 위해 소속 기관, 담당자 성함·연락처, 이메일, 문의사항과 대화 내용을 수집·저장하며, 목적 달성 후 지체 없이 파기합니다.";
   var PHONE = "010-8260-3318";
   var PRODUCTS = [
     { id: "v1", label: "1권 생활교통안전 편", note: "3시간 · 5,000원" },
@@ -69,7 +69,9 @@
     ".scb-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}" +
     "@media (max-width:560px){.scb-row{grid-template-columns:1fr}}" +
     ".scb-card label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:#4B5563;font-weight:600}" +
-    ".scb-card input[type=text],.scb-card input[type=email],.scb-card input[type=number]{height:44px;padding:0 10px;border:1px solid #C7CCD4;border-radius:9px;font-size:16px;font-family:inherit;color:#14181F;font-weight:400;width:100%}" +
+    ".scb-card input[type=text],.scb-card input[type=email],.scb-card input[type=tel],.scb-card input[type=number]{height:44px;padding:0 10px;border:1px solid #C7CCD4;border-radius:9px;font-size:16px;font-family:inherit;color:#14181F;font-weight:400;width:100%}" +
+    ".scb-card textarea{min-height:72px;padding:9px 10px;border:1px solid #C7CCD4;border-radius:9px;font-size:16px;font-family:inherit;color:#14181F;font-weight:400;width:100%;resize:vertical;line-height:1.5;box-sizing:border-box}" +
+    ".scb-card label .scb-opt{font-weight:400;color:#6B7280}" +
     ".scb-qty{display:grid;grid-template-columns:1fr 96px;gap:6px;align-items:center;font-size:14px;font-weight:400;color:#1F2937}" +
     ".scb-qty input{text-align:right}" +
     ".scb-book{display:flex;align-items:center;gap:8px;line-height:1.35}.scb-book img{width:34px;height:48px;object-fit:cover;border-radius:3px;box-shadow:0 1px 3px rgba(0,0,0,.25);flex:none}" +
@@ -231,9 +233,13 @@
       return i;
     }
     var row = el("div", { class: "scb-row" });
-    var org = field(row, "소속 기관", "text", "예: 서울종합복지관", { autocomplete: "organization" });
+    var org = field(row, "소속 기관", "text", "예: 서울종합복지관", { autocomplete: "organization", maxlength: "60" });
     var email = field(row, "견적서 받을 이메일", "email", "예: name@korea.kr", { autocomplete: "email" });
     form.appendChild(row);
+    var row2 = el("div", { class: "scb-row" });
+    var name = field(row2, "담당자 성함", "text", "예: 홍길동", { autocomplete: "name", maxlength: "30" });
+    var phone = field(row2, "연락처", "tel", "예: 010-1234-5678", { autocomplete: "tel", inputmode: "tel", maxlength: "20" });
+    form.appendChild(row2);
 
     var ql = el("div", null);
     ql.appendChild(el("label", null, "권별 수량"));
@@ -256,6 +262,12 @@
 
     var sum = el("div", { class: "scb-sum", "aria-live": "polite" }, "수량을 입력하면 금액이 계산됩니다.");
     form.appendChild(sum);
+
+    var ml = el("label", null, "기타 문의사항 ");
+    ml.appendChild(el("span", { class: "scb-opt" }, "(선택)"));
+    var memo = el("textarea", { rows: "3", maxlength: "500", placeholder: "예: 납품 희망일, 배송지, 계산서 발행 등" });
+    ml.appendChild(memo);
+    form.appendChild(ml);
 
     var cl = el("label", { class: "scb-consent" });
     var cc = el("input", { type: "checkbox" });
@@ -305,13 +317,23 @@
     form.onsubmit = function (e) {
       e.preventDefault();
       status.textContent = "";
+      var need = [];
+      if (!org.value.trim()) need.push(["소속 기관", org]);
+      if (!name.value.trim()) need.push(["담당자 성함", name]);
+      if ((phone.value.match(/\d/g) || []).length < 9) need.push(["연락처", phone]);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim())) need.push(["이메일", email]);
+      if (need.length) {
+        status.textContent = need.map(function (n) { return n[0]; }).join(", ") + "을(를) 확인해 주세요.";
+        need[0][1].focus();
+        return;
+      }
       if (!cc.checked) { status.textContent = "개인정보 동의에 체크해 주세요. 동의하지 않으시면 " + PHONE + "로 전화 문의해 주세요."; cc.focus(); return; }
       submit.disabled = true;
       submit.textContent = "보내는 중…";
       postQuote({
         action: "submit",
         sessionId: sessionId,
-        customer: { org: org.value, email: email.value },
+        customer: { org: org.value, name: name.value, phone: phone.value, email: email.value, memo: memo.value },
         qty: qtyValues(),
         consent: true,
         website: hp.value,
@@ -344,6 +366,9 @@
         pre = pre || {};
         if (pre.org) org.value = String(pre.org);
         if (pre.email) email.value = String(pre.email);
+        if (pre.name) name.value = String(pre.name);
+        if (pre.phone) phone.value = String(pre.phone);
+        if (pre.memo && !memo.value) memo.value = String(pre.memo);
         var any = false;
         PRODUCTS.forEach(function (p) { if (pre[p.id] != null && pre[p.id] !== "") any = true; });
         if (any) PRODUCTS.forEach(function (p) { qty[p.id].value = pre[p.id] ? String(pre[p.id]) : ""; });
@@ -355,7 +380,7 @@
         setTimeout(function () { form.classList.remove("flash"); }, 1200);
       },
       focus: function (product) {
-        var t = !org.value ? org : product && qty[product] ? qty[product] : !email.value ? email : qty.v1;
+        var t = !org.value ? org : product && qty[product] ? qty[product] : !name.value ? name : !phone.value ? phone : !email.value ? email : qty.v1;
         t.focus({ preventScroll: true });
       },
       focusConsent: function () { cc.focus(); },

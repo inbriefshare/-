@@ -28,12 +28,12 @@ const QUOTES = "견적요청";
 const HEAD = {
   [LIST]: ["대화번호", "시작", "마지막", "소속", "담당자", "연락처", "이메일", "메시지 수", "견적요청", "첫 질문", "대화 보기"],
   [LOG]: ["대화번호", "시각", "기관(방문자)", "챗봇"],
-  [QUOTES]: ["접수시각", "접수번호", "소속 (누르면 대화)", "담당자", "연락처", "이메일", "1권", "2권", "3권", "총 권수", "배송비 (직접 입력)", "합계", "메일 발송", "처리상태", "대화 보기", "최종 견적서", "견적서 만들기"],
+  [QUOTES]: ["접수시각", "접수번호", "소속 (누르면 대화)", "담당자", "연락처", "이메일", "1권", "2권", "3권", "총 권수", "배송비 (직접 입력)", "합계", "메일 발송", "처리상태", "대화 보기", "최종 견적서", "견적서 만들기", "문의사항"],
 };
 const WIDTH = {
   [LIST]: [110, 130, 130, 160, 80, 110, 170, 70, 70, 260, 80],
   [LOG]: [90, 130, 380, 460],
-  [QUOTES]: [130, 130, 170, 80, 110, 170, 60, 60, 60, 70, 110, 90, 90, 90, 80, 170, 100],
+  [QUOTES]: [130, 130, 170, 80, 110, 170, 60, 60, 60, 70, 110, 90, 90, 90, 80, 170, 100, 280],
 };
 
 // 대화내용 색
@@ -45,6 +45,7 @@ const C_INPUT = "#FFF8C5"; // 담당자가 직접 적는 칸
 const PENDING = "숫자 확인 후 오른쪽 칸을 체크하면 만들어져요";
 const STALE = "숫자가 바뀌었어요 · 다시 체크해 주세요";
 const MAKE_COL = 17; // '견적서 만들기' 체크칸
+const MEMO_COL = 18; // 방문자가 적은 기타 문의사항
 const PRICE = { v1: 5000, v2: 3000, v3: 3000 }; // 합계 칸 계산용 (사이트의 정가와 같게)
 
 // 총 권수·합계를 수량·배송비 칸에서 바로 계산하는 식과 체크칸을 넣는다
@@ -262,11 +263,12 @@ function doPost(e) {
       if (q.boxes) ship.setNote(`참고(자동 계산): ${q.boxes}박스 기준 ${Number(q.suggestedShipping || 0).toLocaleString("ko-KR")}원
 도서 금액 ${Number(items).toLocaleString("ko-KR")}원`);
       qs.getRange(qrow, 16).setFontColor("#8A929C");
+      if (c.memo) qs.getRange(qrow, MEMO_COL).setValue(String(c.memo).slice(0, 500)).setWrap(true);
       if (sid !== "unknown") {
         qs.getRange(qrow, 3).setFormula(viewLink_(sid, c.org || "대화 보기"));
         qs.getRange(qrow, 15).setFormula(viewLink_(sid));
       }
-      addMessages_(sid, [{ sys: `견적 요청 접수 ${d.quoteNo} · 총 ${q.totalQty}권 · 도서 금액 ${Number(q.itemsTotal != null ? q.itemsTotal : q.total || 0).toLocaleString("ko-KR")}원 · 배송비 입력 후 최종 견적서 발송 예정` }]);
+      addMessages_(sid, [{ sys: `견적 요청 접수 ${d.quoteNo} · 총 ${q.totalQty}권 · 도서 금액 ${Number(q.itemsTotal != null ? q.itemsTotal : q.total || 0).toLocaleString("ko-KR")}원 · 배송비 입력 후 최종 견적서 발송 예정${c.name ? ` · 담당 ${c.name} ${c.phone || ""}` : ""}${c.memo ? `\n문의사항: ${String(c.memo).slice(0, 500)}` : ""}` }]);
       upsertList_(sid, { org: c.org, name: c.name, phone: c.phone, email: c.email, quote: true, addMessages: 1 });
     }
     return out_({ ok: true });
