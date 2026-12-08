@@ -15,9 +15,9 @@
 
   var BLUE = "#2454CC";
   var NAME = "워크북 견적 도우미";
-  var TAGLINE = "기관·담당자·연락처·권수를 알려 주시면 견적서를 보내드려요";
+  var TAGLINE = "기관·담당자·연락처·권수를 알려 주시면 견적서를 보내드립니다";
   var GREETING =
-    "안녕하세요, 도서출판 상상력놀이터 워크북 견적 도우미예요. 아래 카드에 소속 기관, 담당자 성함과 연락처, 견적서 받을 이메일, 필요한 권수를 적어 주시면 담당자가 확인해 견적서를 보내드려요.";
+    "안녕하세요, 도서출판 상상력놀이터 워크북 견적 도우미입니다. 아래 카드에 소속 기관, 담당자 성함과 연락처, 견적서 받을 이메일, 필요한 권수를 적어 주시면 담당자가 확인한 뒤 견적서를 보내드리겠습니다.";
   var CONSENT_TEXT =
     "[필수] 개인정보 수집·이용 동의: 견적 발송과 연락을 위해 소속 기관, 담당자 성함·연락처, 이메일, 문의사항과 대화 내용을 수집·저장하며, 목적 달성 후 지체 없이 파기합니다.";
   var PHONE = "010-8260-3318";
@@ -149,7 +149,7 @@
     agreed = !!v;
     input.disabled = !agreed;
     send.disabled = !agreed || busy;
-    input.placeholder = agreed ? "궁금한 점이나 견적 정보를 입력하세요" : "카드 아래 개인정보 동의에 체크하면 입력할 수 있어요";
+    input.placeholder = agreed ? "궁금한 점이나 견적 정보를 입력해 주세요" : "카드 아래 개인정보 동의에 체크하시면 입력하실 수 있습니다";
     if (card) card.setConsent(agreed);
   }
 
@@ -170,11 +170,11 @@
     typing.appendChild(el("i"));
     typing.appendChild(el("i"));
     typing.appendChild(el("i"));
-    var tlabel = el("span", null, "답변을 준비하고 있어요");
+    var tlabel = el("span", null, "답변을 준비하고 있습니다");
     typing.appendChild(tlabel);
     log.appendChild(typing);
     log.scrollTop = log.scrollHeight;
-    var slow = setTimeout(function () { tlabel.textContent = "조금만 기다려 주세요. 내용을 정리하고 있어요"; }, 6000);
+    var slow = setTimeout(function () { tlabel.textContent = "조금만 기다려 주세요. 내용을 정리하고 있습니다"; }, 6000);
 
     fetch("/api/chat", {
       method: "POST",
@@ -199,7 +199,7 @@
         clearTimeout(slow);
         typing.remove();
         history.pop();
-        addMsg("bot", "잠시 연결이 원활하지 않아요. 위 견적 카드는 그대로 보내실 수 있고, 접수 후 궁금한 점도 함께 문의하실 수 있어요. 급하시면 " + PHONE + "로 연락 주세요.");
+        addMsg("bot", "잠시 연결이 원활하지 않습니다. 위 견적 카드는 그대로 보내실 수 있고, 접수 후 궁금한 점도 함께 문의하실 수 있습니다. 급하시면 " + PHONE + "로 연락 주세요.");
       })
       .then(function () {
         busy = false;
@@ -222,7 +222,7 @@
   function newCard() {
     var form = el("form", { class: "scb-card", novalidate: "" });
     form.appendChild(el("h4", null, "견적 요청"));
-    form.appendChild(el("p", { class: "scb-sub" }, "필요한 권에만 수량을 적어 주세요. 담당자가 확인한 뒤 택배비를 포함한 견적서를 이메일로 보내드려요."));
+    form.appendChild(el("p", { class: "scb-sub" }, "필요한 권에만 수량을 적어 주세요. 담당자가 확인한 뒤 택배비를 포함한 견적서를 이메일로 보내드립니다."));
 
     function field(parent, label, type, ph, attrs) {
       var l = el("label", null, label);
@@ -305,7 +305,7 @@
           sum.appendChild(el("b", null, won(q.itemsTotal) + "원"));
           sum.appendChild(document.createTextNode(" (부가세 면세)"));
           sum.appendChild(el("br"));
-          sum.appendChild(document.createTextNode("택배비는 별도이며, 최종 견적서에 포함해 보내드려요."));
+          sum.appendChild(document.createTextNode("택배비는 별도이며, 최종 견적서에 포함해 보내드립니다."));
         }).catch(function () {});
       }, 250);
     }
@@ -441,7 +441,7 @@
 
     log = el("div", { id: "scb-log", "aria-live": "polite" });
     sugg = el("div", { id: "scb-sugg" });
-    sugg.appendChild(el("b", null, "궁금한 점이 있으면 물어보세요"));
+    sugg.appendChild(el("b", null, "궁금하신 점을 편하게 물어보세요"));
     SUGGESTIONS.forEach(function (q) {
       var b = el("button", { type: "button" }, q);
       b.onclick = function () { ask(q); };
@@ -549,7 +549,7 @@
     box.style.cssText = "background:#fff;border-radius:16px;padding:28px 28px 22px;max-width:340px;width:100%;text-align:center;color:#14181F;font-family:'Pretendard',-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.25)";
     var h = el("p", null, "카카오톡으로 문의하기");
     h.style.cssText = "margin:0 0 6px;font-size:20px;font-weight:700";
-    var sub = el("p", null, "휴대폰 카메라나 카카오톡으로 QR을 스캔하면 바로 친구 추가할 수 있어요.");
+    var sub = el("p", null, "휴대폰 카메라나 카카오톡으로 QR을 스캔하면 바로 친구 추가하실 수 있습니다.");
     sub.style.cssText = "margin:0 0 16px;font-size:15px;line-height:1.5;color:#4B5563;word-break:keep-all";
     var img = el("img", { src: "/images/kakao-qr.png", alt: "카카오톡 mango4024 친구 추가 QR 코드", width: "220", height: "220" });
     img.style.cssText = "display:block;margin:0 auto 12px;width:220px;height:220px";
