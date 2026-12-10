@@ -141,7 +141,7 @@ export default async function handler(req, res) {
     return sendPdf(res, pdf, fileSafe(`견적서_${company.name || "인브리프"}_${customer.org}_${quoteNo}.pdf`));
   }
 
-  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile"].includes(body.action)) {
+  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore"].includes(body.action)) {
     if (!dbConfigured()) return res.status(503).json({ ok: false, message: "DB가 아직 연결되지 않았습니다." });
     try {
       return await dataAction(body, user, res);
@@ -244,6 +244,12 @@ async function dataAction(body, user, res) {
       } else {
         await q(`update deals set steps = steps - $2::text, updated_at = now() where id = $1`, [id, step]);
       }
+      const d = await q(`${DEAL_SQL} where d.id = $1`, [id]);
+      return res.status(200).json({ ok: true, deal: d.rows[0] });
+    }
+    // 무시: 지우지 않고 취소선만 긋는다. 진행 중·입금 대기·숫자에서 빠지고 '무시' 탭에서 되돌릴 수 있다.
+    case "ignore": {
+      await q(`update deals set ignored_at = case when $2 then now() else null end, ignored_by = case when $2 then $3 else null end, updated_at = now() where id = $1`, [id, Boolean(body.value), user.name]);
       const d = await q(`${DEAL_SQL} where d.id = $1`, [id]);
       return res.status(200).json({ ok: true, deal: d.rows[0] });
     }

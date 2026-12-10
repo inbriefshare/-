@@ -55,6 +55,7 @@
               <button type="button" data-tab="unpaid" aria-pressed="false">입금 대기 <span class="count"></span></button>
               <button type="button" data-tab="done" aria-pressed="false">완료 <span class="count"></span></button>
               <button type="button" data-tab="all" aria-pressed="false">전체 <span class="count"></span></button>
+              <button type="button" data-tab="ignored" aria-pressed="false">무시 <span class="count"></span></button>
             </div>
             <input id="search" class="input search" type="search" placeholder="기관·담당자 검색">
             <span class="grow"></span>
@@ -64,7 +65,7 @@
             <table class="table deals">
               <thead><tr>
                 <th>접수일</th><th>기관</th><th>담당자</th><th class="num">1·2·3권</th><th class="num">금액</th>
-                <th class="c">견적</th><th class="c">확정</th><th class="c">인쇄</th><th class="c">발송</th><th class="c">입금</th><th class="c">서류</th><th>메모</th>
+                <th class="c">견적</th><th class="c">확정</th><th class="c">인쇄</th><th class="c">발송</th><th class="c">입금</th><th class="c">서류</th><th>메모</th><th class="c" style="width:48px"></th>
               </tr></thead>
               <tbody id="deal-rows"></tbody>
             </table>
