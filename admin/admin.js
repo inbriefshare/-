@@ -138,6 +138,383 @@ $("#rfq-form").addEventListener("submit", (e) => {
   );
 });
 
+
+
+
+// ── 가격 비교표 (내부 검토용)
+let CMP_N = 1;
+const CMP_DEFAULT = ["비교 1", "비교 2"];
+function renderCmp() {
+  document.querySelectorAll("#cmp-count button").forEach((b) => b.setAttribute("aria-pressed", Number(b.dataset.n) === CMP_N));
+  const keep = [0, 1].map((i) => ({
+    label: $(`#c-label-${i}`)?.value,
+    prices: Object.fromEntries(PRODUCTS.map((p) => [p.id, $(`#c-price-${i}-${p.id}`)?.value ?? ""])),
+    ship: $(`#c-ship-${i}`)?.value ?? "",
+  }));
+  $("#cmp-cols").innerHTML = [0, 1]
+    .slice(0, CMP_N)
+    .map(
+      (i) => `<div class="grid" style="border:1px solid var(--rule);border-radius:6px;padding:16px">
+        <div class="field"><label for="c-label-${i}">이름</label><input id="c-label-${i}" class="input" value="${esc(keep[i].label ?? CMP_DEFAULT[i])}"></div>
+        <div class="qty-grid">${PRODUCTS.map(
+          (p) => `<div class="field"><label for="c-price-${i}-${p.id}">${shortName(p).replace("안전사고예방 ", "")} 단가</label><input id="c-price-${i}-${p.id}" class="input num" type="number" min="0" value="${esc(keep[i].prices[p.id])}" placeholder="${p.price}"></div>`,
+        ).join("")}</div>
+        <div class="field"><label for="c-ship-${i}">택배비(원)</label><input id="c-ship-${i}" class="input num" type="number" min="0" placeholder="자동" value="${esc(keep[i].ship)}"></div>
+      </div>`,
+    )
+    .join("");
+}
+$("#cmp-count").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  CMP_N = Number(b.dataset.n);
+  renderCmp();
+});
+$("#cmp-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const base = quoteInput();
+  const others = [0, 1].slice(0, CMP_N).map((i) => ({
+    label: $(`#c-label-${i}`).value,
+    prices: Object.fromEntries(PRODUCTS.map((p) => [p.id, $(`#c-price-${i}-${p.id}`).value]).filter(([, v]) => v !== "")),
+    shipping: $(`#c-ship-${i}`).value === "" ? "" : Number($(`#c-ship-${i}`).value),
+  }));
+  download({ action: "comparePdf", ...base, others }, $("#cmp-err"), e.submitter);
+});
+
+// ───────────────── 거래 목록 ─────────────────
+const COLS = [
+  ["quote", "견적"],
+  ["confirm", "확정"],
+  ["print", "인쇄"],
+  ["ship", "발송"],
+  ["paid", "입금"],
+  ["docs", "서류"],
+];
+const DOCS = [
+  ["doc_statement", "거래명세표"],
+  ["doc_invoice", "계산서"],
+  ["doc_cert", "이수증"],
+];
+let DEALS = [];
+let TAB = "open";
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const ymd = (iso) => {
+  const d = new Date(iso);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+};
+const fullDate = (iso) =>
+  new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+
+function stepState(d, key) {
+  if (key === "docs") {
+    const n = DOCS.filter(([k]) => d.steps[k]).length;
+    return n === 3 ? "true" : n ? "mixed" : "false";
+  }
+  if (key === "paid" && !d.steps.paid && d.paid_amount > 0) return "mixed";
+  return d.steps[key] ? "true" : "false";
+}
+const isDone = (d) => COLS.every(([k]) => stepState(d, k) === "true");
+const unpaid = (d) => !d.steps.paid && (d.steps.confirm || d.steps.ship);
+const qtyText = (d) => ["v1", "v2", "v3"].map((k) => d.qty?.[k] || 0).join("·");
+
+function filtered() {
+  const term = $("#search").value.trim();
+  return DEALS.filter((d) => {
+    if (TAB === "open" && isDone(d)) return false;
+    if (TAB === "unpaid" && !unpaid(d)) return false;
+    if (TAB === "done" && !isDone(d)) return false;
+    if (term && !`${d.org_name} ${d.contact_name}`.includes(term)) return false;
+    return true;
+  });
+}
+
+function renderDeals() {
+  const counts = { open: 0, unpaid: 0, done: 0, all: DEALS.length };
+  let unpaidSum = 0, unshipped = 0;
+  for (const d of DEALS) {
+    if (isDone(d)) counts.done++;
+    else counts.open++;
+    if (unpaid(d)) {
+      counts.unpaid++;
+      unpaidSum += Math.max(0, d.total - d.paid_amount);
+    }
+    if (d.steps.confirm && !d.steps.ship) unshipped += ["v1", "v2", "v3"].reduce((s, k) => s + (d.qty?.[k] || 0), 0);
+  }
+  document.querySelectorAll("#tabs button").forEach((b) => {
+    b.setAttribute("aria-pressed", b.dataset.tab === TAB);
+    b.querySelector(".count").textContent = counts[b.dataset.tab];
+  });
+  $("#kpis").innerHTML = `
+    <div class="kpi"><div class="label">진행 중</div><div class="value">${won(counts.open)}<small>건</small></div></div>
+    <div class="kpi ${unpaidSum ? "alert" : ""}"><div class="label">입금 대기 금액</div><div class="value">${won(unpaidSum)}<small>원</small></div></div>
+    <div class="kpi"><div class="label">확정됐지만 아직 안 보낸 책</div><div class="value">${won(unshipped)}<small>권</small></div></div>`;
+  const rows = filtered();
+  $("#deals-empty").hidden = rows.length > 0;
+  $("#deal-rows").innerHTML = rows
+    .map(
+      (d) => `<tr data-id="${d.id}">
+      <td>${ymd(d.created_at)}</td>
+      <td><span class="org-name">${esc(d.org_name)}</span>${d.source === "chatbot" ? '<span class="src">챗봇</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}</td>
+      <td>${esc(d.contact_name)}</td>
+      <td class="num">${qtyText(d)}</td>
+      <td class="num">${won(d.total)}</td>
+      ${COLS.map(([k, label]) => {
+        const st = stepState(d, k);
+        const title = k === "docs" ? "거래명세표·계산서·이수증" : d.steps[k] ? `${fullDate(d.steps[k].at)} ${d.steps[k].by}` : label;
+        return `<td class="c"><button class="tick" role="checkbox" aria-checked="${st}" data-step="${k}" title="${esc(title)}" aria-label="${label}">${st === "true" ? "✓" : st === "mixed" ? "–" : ""}</button></td>`;
+      }).join("")}
+      <td class="memo">${esc(d.memo)}</td></tr>`,
+    )
+    .join("");
+}
+
+async function loadDeals() {
+  const r = await api({ action: "list" });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) DEALS = j.deals;
+  renderDeals();
+}
+function replaceDeal(d) {
+  const i = DEALS.findIndex((x) => x.id === d.id);
+  if (i >= 0) DEALS[i] = d;
+  else DEALS.unshift(d);
+  renderDeals();
+}
+async function check(id, step, value) {
+  const r = await api({ action: "check", id, step, value });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) replaceDeal(j.deal);
+  return j.deal;
+}
+
+$("#tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  TAB = b.dataset.tab;
+  renderDeals();
+});
+$("#search").addEventListener("input", renderDeals);
+$("#deal-rows").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr");
+  if (!tr) return;
+  const id = Number(tr.dataset.id);
+  const tick = e.target.closest(".tick");
+  if (tick) {
+    e.stopPropagation();
+    const d = DEALS.find((x) => x.id === id);
+    if (tick.dataset.step === "docs") return openDeal(d, true); // 서류는 세 가지라 상세 창에서
+    return check(id, tick.dataset.step, stepState(d, tick.dataset.step) !== "true");
+  }
+  openDeal(DEALS.find((x) => x.id === id));
+});
+$("#new-deal").addEventListener("click", () => openDeal(null));
+
+// ───────────────── 오른쪽 상세 창 ─────────────────
+function openSheet(kicker, title, html) {
+  $("#sheet-kicker").textContent = kicker;
+  $("#sheet-title").textContent = title;
+  $("#sheet-body").innerHTML = html;
+  $("#sheet").hidden = $("#scrim").hidden = false;
+}
+function closeSheet() {
+  $("#sheet").hidden = $("#scrim").hidden = true;
+}
+$("#sheet-close").addEventListener("click", closeSheet);
+$("#scrim").addEventListener("click", closeSheet);
+document.addEventListener("keydown", (e) => e.key === "Escape" && closeSheet());
+
+function dealForm(d) {
+  const v = (x) => esc(x ?? "");
+  const p = (id) => (d?.prices?.[id] ?? "");
+  return `
+  <form id="deal-form" class="grid">
+    ${d ? "" : `<div class="field suggest"><label for="f-org">기관명</label><input id="f-org" class="input" required autocomplete="off" placeholder="이름을 치면 예전 기관이 나옵니다"><ul id="org-suggest" hidden></ul></div>`}
+    <div class="grid two">
+      <div class="field"><label for="f-contact">담당자</label><input id="f-contact" class="input" value="${v(d?.contact_name)}"></div>
+      <div class="field"><label for="f-phone">연락처</label><input id="f-phone" class="input" value="${v(d?.phone)}"></div>
+    </div>
+    <div class="field"><label for="f-email">이메일</label><input id="f-email" class="input" type="email" value="${v(d?.email)}"></div>
+    <div class="field"><label>권수</label><div class="qty-grid">${PRODUCTS.map(
+      (pr) => `<input id="f-qty-${pr.id}" class="input num" type="number" min="0" placeholder="${shortName(pr).replace("안전사고예방 ", "")}" value="${d?.qty?.[pr.id] || ""}" aria-label="${shortName(pr)} 권수">`,
+    ).join("")}</div></div>
+    <details ${d && (Object.keys(d.prices || {}).length || Number(d.discount_rate) || d.shipping !== null) ? "open" : ""}>
+      <summary class="hint" style="cursor:pointer">단가·할인·택배비 조정</summary>
+      <div class="grid" style="margin-top:12px">
+        <div class="qty-grid">${PRODUCTS.map((pr) => `<input id="f-price-${pr.id}" class="input num" type="number" min="0" placeholder="${pr.price}" value="${p(pr.id)}" aria-label="${shortName(pr)} 단가">`).join("")}</div>
+        <div class="grid two">
+          <div class="field"><label for="f-discount">할인율(%)</label><input id="f-discount" class="input num" type="number" min="0" max="100" step="0.1" value="${Number(d?.discount_rate) || 0}"></div>
+          <div class="field"><label for="f-ship">택배비(원)</label><input id="f-ship" class="input num" type="number" min="0" placeholder="자동" value="${d?.shipping ?? ""}"></div>
+        </div>
+      </div>
+    </details>
+    <div class="grid two">
+      <div class="field"><label for="f-due">도착 희망일</label><input id="f-due" class="input" value="${v(d?.due_date)}" placeholder="예: 12/24"></div>
+      ${d ? `<div class="field"><label for="f-paid">입금된 금액(원)</label><input id="f-paid" class="input num" type="number" min="0" value="${d.paid_amount || ""}" placeholder="분할 입금일 때"></div>` : ""}
+    </div>
+    <div class="grid two">
+      <div class="field"><label for="f-addr">배송 주소</label><input id="f-addr" class="input" value="${v(d?.org_address)}"></div>
+      <div class="field"><label for="f-inv">계산서 이메일</label><input id="f-inv" class="input" value="${v(d?.org_invoice_email)}"></div>
+    </div>
+    <div class="field"><label for="f-memo">이 거래 메모</label><textarea id="f-memo" class="textarea">${v(d?.memo)}</textarea></div>
+    <div id="f-err" class="alert alert-err" hidden></div>
+    <div class="row-actions"><button class="btn btn-primary">${d ? "저장" : "등록"}</button>
+      ${d ? `<button type="button" class="btn" id="f-pdf">견적서 PDF</button><button type="button" class="btn btn-danger" id="f-del" style="margin-left:auto">삭제</button>` : ""}</div>
+  </form>`;
+}
+function formValues() {
+  const qty = {}, prices = {};
+  for (const pr of PRODUCTS) {
+    qty[pr.id] = Number($(`#f-qty-${pr.id}`).value) || 0;
+    const v = $(`#f-price-${pr.id}`).value;
+    if (v !== "") prices[pr.id] = Number(v);
+  }
+  return {
+    contactName: $("#f-contact").value,
+    phone: $("#f-phone").value,
+    email: $("#f-email").value,
+    qty,
+    prices,
+    discountRate: Number($("#f-discount").value) || 0,
+    shipping: $("#f-ship").value === "" ? "" : Number($("#f-ship").value),
+    dueDate: $("#f-due").value,
+    paidAmount: $("#f-paid") ? Number($("#f-paid").value) || 0 : 0,
+    address: $("#f-addr").value,
+    invoiceEmail: $("#f-inv").value,
+    memo: $("#f-memo").value,
+  };
+}
+
+function openDeal(d, focusDocs) {
+  const steps = d
+    ? `<div><p class="section-title">진행 단계 <span class="hint">체크하면 날짜와 이름이 남습니다</span></p><div class="steps">${[...COLS.filter(([k]) => k !== "docs"), ...DOCS]
+        .map(([k, label]) => {
+          const s = d.steps[k];
+          return `<label class="step"><button type="button" class="tick" role="checkbox" aria-checked="${s ? "true" : "false"}" data-step="${k}">${s ? "✓" : ""}</button><span>${label}<small>${s ? `${fullDate(s.at)} · ${esc(s.by)}` : "&nbsp;"}</small></span></label>`;
+        })
+        .join("")}</div></div>
+      <div><p class="section-title">기관 <button type="button" class="link" id="open-org">메모·지난 거래 보기${d.note_count ? ` (${d.note_count})` : ""}</button></p></div>`
+    : "";
+  openSheet(d ? `${d.source === "chatbot" ? "챗봇 접수" : "직접 등록"} · ${fullDate(d.created_at)}${d.quote_no ? " · " + d.quote_no : ""}` : "새 기관 등록", d ? d.org_name : "새 거래", steps + dealForm(d));
+
+  if (d) {
+    $("#sheet-body .steps").addEventListener("click", async (e) => {
+      const t = e.target.closest(".tick");
+      if (!t) return;
+      const nd = await check(d.id, t.dataset.step, t.getAttribute("aria-checked") !== "true");
+      if (nd) openDeal(nd);
+    });
+    $("#open-org").addEventListener("click", () => openOrg(d.org_id));
+    $("#f-pdf").addEventListener("click", (e) =>
+      download({ action: "quotePdf", org: d.org_name, name: $("#f-contact").value, quoteNo: d.quote_no || `D-${d.id}`, ...formValues() }, $("#f-err"), e.currentTarget),
+    );
+    $("#f-del").addEventListener("click", async () => {
+      if (!confirmDelete(d)) return;
+      await api({ action: "deleteDeal", id: d.id });
+      DEALS = DEALS.filter((x) => x.id !== d.id);
+      renderDeals();
+      closeSheet();
+    });
+    if (focusDocs) $("#sheet-body .steps").scrollIntoView();
+  } else {
+    wireOrgSuggest();
+    $("#f-org").focus();
+  }
+  $("#deal-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const body = d ? { action: "updateDeal", id: d.id, org: true, ...formValues() } : { action: "createDeal", org: $("#f-org").value, ...formValues() };
+    const r = await api(body);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return showErr($("#f-err"), j.message || "저장하지 못했습니다.");
+    replaceDeal(j.deal);
+    openDeal(j.deal);
+  });
+}
+// 삭제 확인은 브라우저 대화상자 대신 버튼을 한 번 더 누르게 한다
+function confirmDelete(d) {
+  const b = $("#f-del");
+  if (b.dataset.armed) return true;
+  b.dataset.armed = "1";
+  b.textContent = "한 번 더 누르면 삭제";
+  setTimeout(() => {
+    if (b.isConnected) {
+      delete b.dataset.armed;
+      b.textContent = "삭제";
+    }
+  }, 4000);
+  return false;
+}
+
+function wireOrgSuggest() {
+  const input = $("#f-org"), list = $("#org-suggest");
+  let t, orgs = [];
+  input.addEventListener("input", () => {
+    clearTimeout(t);
+    t = setTimeout(async () => {
+      const r = await api({ action: "orgSearch", q: input.value });
+      orgs = (await r.json().catch(() => ({}))).orgs || [];
+      list.innerHTML = orgs.map((o, i) => `<li data-i="${i}">${esc(o.name)}${o.last_contact?.contact_name ? `<small>${esc(o.last_contact.contact_name)}</small>` : ""}</li>`).join("");
+      list.hidden = !orgs.length;
+    }, 200);
+  });
+  input.addEventListener("blur", () => setTimeout(() => (list.hidden = true), 150));
+  list.addEventListener("mousedown", (e) => {
+    const li = e.target.closest("li");
+    if (!li) return;
+    const o = orgs[li.dataset.i];
+    input.value = o.name;
+    const lc = o.last_contact || {};
+    if (!$("#f-contact").value) $("#f-contact").value = lc.contact_name || "";
+    if (!$("#f-phone").value) $("#f-phone").value = lc.phone || "";
+    if (!$("#f-email").value) $("#f-email").value = lc.email || "";
+    if (!$("#f-addr").value) $("#f-addr").value = o.address || "";
+    if (!$("#f-inv").value) $("#f-inv").value = o.invoice_email || "";
+    list.hidden = true;
+  });
+}
+
+// ───────────────── 기관 메모 ─────────────────
+async function openOrg(orgId) {
+  const r = await api({ action: "org", id: orgId });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return;
+  const { org, notes, deals } = j;
+  const total = deals.reduce((s, d) => s + d.total, 0);
+  openSheet(
+    `거래 ${deals.length}건 · 합계 ${won(total)}원`,
+    org.name,
+    `<div><p class="section-title">기관 메모 <span class="hint">모두가 같이 봅니다</span></p>
+      <form id="note-form" class="grid"><textarea id="note-body" class="textarea" placeholder="예: 계산서는 연초에 발행 요청, 담당자 교체됨"></textarea>
+      <div><button class="btn btn-primary btn-sm">메모 남기기</button></div></form></div>
+     <div class="notes" id="notes">${notes.map(noteHtml).join("") || '<div class="note hint">아직 메모가 없습니다.</div>'}</div>
+     <div><p class="section-title">지난 거래</p><div class="notes">${deals
+       .map((d) => `<div class="note"><div class="meta"><span>${fullDate(d.created_at)}</span><span>${won(d.total)}원</span></div>${qtyText(d)}권 ${isDone(d) ? "· 완료" : ""}</div>`)
+       .join("")}</div></div>`,
+  );
+  $("#note-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const rr = await api({ action: "addNote", id: org.id, body: $("#note-body").value });
+    if (rr.ok) {
+      DEALS.forEach((d) => d.org_id === org.id && d.note_count++);
+      renderDeals();
+      openOrg(org.id);
+    }
+  });
+  $("#notes").addEventListener("click", async (e) => {
+    const b = e.target.closest("button[data-note]");
+    if (!b) return;
+    if (!b.dataset.armed) {
+      b.dataset.armed = "1";
+      b.textContent = "한 번 더";
+      return;
+    }
+    await api({ action: "deleteNote", id: Number(b.dataset.note) });
+    DEALS.forEach((d) => d.org_id === org.id && d.note_count--);
+    renderDeals();
+    openOrg(org.id);
+  });
+}
+const noteHtml = (n) => `<div class="note"><div class="meta"><span>${esc(n.author)} · ${fullDate(n.created_at)}</span><button type="button" data-note="${n.id}">삭제</button></div>${esc(n.body)}</div>`;
+
 // ── 시작
 (async () => {
   const j = await (await api()).json().catch(() => ({}));
@@ -159,5 +536,11 @@ $("#rfq-form").addEventListener("submit", (e) => {
     (p) => `<div class="field"><label for="r-qty-${p.id}">${shortName(p)} 부수</label><input id="r-qty-${p.id}" class="input num" type="number" min="0" step="1" placeholder="0"></div>`,
   ).join("");
   $("#app").hidden = false;
+  renderCmp();
   refreshQuote();
+  if (j.db) loadDeals();
+  else {
+    $("#db-missing").hidden = false;
+    $("#deals-wrap").hidden = true;
+  }
 })();

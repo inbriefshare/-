@@ -288,3 +288,51 @@ export async function buildRfqPdf({ vendor, date, project, items, dueDate, note 
   await done;
   return Buffer.concat(chunks);
 }
+
+// 사내 검토용 가격 비교표: 우리 견적과 직접 입력한 비교 기준가(1~2개)를 같은 수량으로 나란히 계산한다.
+// 업체 정보·직인 칸이 없고 '내부 검토용'이 찍힌 표라 견적서로 쓰이지 않는다.
+export async function buildCompareTablePdf({ date, project, ours, others }) {
+  const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 48, info: { Title: "가격 비교표 (내부 검토용)" } });
+  doc.registerFont("R", FONT_LIGHT);
+  doc.registerFont("B", FONT_BOLD);
+  const chunks = [];
+  doc.on("data", (c) => chunks.push(c));
+  const done = new Promise((res) => doc.on("end", res));
+  const PW = 841.89, PH = 595.28, L = 48, W = PW - 96;
+
+  // 배경 표시
+  doc.save().rotate(-20, { origin: [PW / 2, PH / 2] }).font("B").fontSize(64).fillColor("#000", 0.05)
+    .text("내부 검토용", 0, PH / 2 - 40, { width: PW, align: "center" }).restore();
+  doc.fillOpacity(1);
+
+  doc.font("B").fontSize(18).fillColor(BLACK).text("가격 비교표", L, 44);
+  doc.font("B").fontSize(9).fillColor("#BA3630").text("내부 검토용 · 외부 제출 금지", L, 50, { width: W, align: "right" });
+  doc.font("R").fontSize(9).fillColor(GRAY).text(`${project || ""}  ${seoulDate(date)}`, L, 70);
+
+  const cols = [{ label: "우리 견적", q: ours }, ...others];
+  const first = 230, rest = (W - first) / cols.length;
+  let y = 100;
+  const row = (cells, { bold = false, fill } = {}) => {
+    if (fill) doc.rect(L, y, W, 22).fill(fill);
+    doc.font(bold ? "B" : "R").fontSize(9).fillColor(BLACK).text(cells[0], L + 6, y + 6, { width: first - 12 });
+    cells.slice(1).forEach((c, i) => doc.text(c, L + first + i * rest + 6, y + 6, { width: rest - 12, align: "right" }));
+    y += 22;
+    doc.lineWidth(0.5).moveTo(L, y).lineTo(L + W, y).stroke("#9AA0A6");
+  };
+  row(["항목", ...cols.map((c) => c.label)], { bold: true, fill: "#DAEEF3" });
+  for (const l of ours.lines) {
+    row([`${l.name.replace(/\s*\(.+\)$/, "").replace("사례와 활동으로 알아보는 ", "")}  ${won(l.qty)}권`,
+      ...cols.map((c) => {
+        const x = c.q.lines.find((m) => m.id === l.id);
+        return x ? `${won(x.unitPrice)} × ${won(x.qty)} = ${won(x.amount)}` : "-";
+      })]);
+  }
+  row(["할인", ...cols.map((c) => (c.q.discount ? `-${won(c.q.discount)}` : "-"))]);
+  row(["택배비", ...cols.map((c) => won(c.q.shipping))]);
+  row(["합계", ...cols.map((c) => `${won(c.q.total)}원`)], { bold: true, fill: "#F1F4F8" });
+  row(["우리 견적과 차이", ...cols.map((c, i) => (i === 0 ? "-" : `${c.q.total - ours.total >= 0 ? "+" : ""}${won(c.q.total - ours.total)}원`))]);
+  doc.font("R").fontSize(8).fillColor(GRAY).text("비교 기준가는 직접 입력한 값입니다. 이 표는 사내 가격 검토용이며 견적서가 아닙니다.", L, y + 14);
+  doc.end();
+  await done;
+  return Buffer.concat(chunks);
+}

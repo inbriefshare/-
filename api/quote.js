@@ -2,6 +2,7 @@ import nodemailer from "nodemailer";
 import { computeQuote, SUPPLIER, RULES } from "./_business.js";
 import { buildQuotePdf, won, seoulDate } from "./_quotePdf.js";
 import { logToSheet, SESSION_RE } from "./_sheet.js";
+import { dbConfigured, q, upsertOrg } from "./_db.js";
 
 // 견적 요청 처리
 // POST {action:"preview", qty:{v1,v2,v3}}            -> 금액 계산만
@@ -143,9 +144,24 @@ export default async function handler(req, res) {
     quote: { ...summary(quote), boxes: quote.boxes, suggestedShipping: quote.shipping },
     mailed,
   });
+  // 관리자 화면 거래 목록에도 한 줄 추가 (DB가 연결된 경우만)
+  let saved = false;
+  if (dbConfigured()) {
+    try {
+      const org = await upsertOrg(customer.org);
+      await q(
+        `insert into deals (org_id, quote_no, source, contact_name, phone, email, qty, total, memo, created_by)
+         values ($1, $2, 'chatbot', $3, $4, $5, $6, $7, $8, '챗봇')`,
+        [org.id, quoteNo, customer.name, customer.phone, customer.email, readQty(body.qty), quote.total, customer.memo],
+      );
+      saved = true;
+    } catch (e) {
+      console.error("quote db save failed", e.message);
+    }
+  }
   console.log("quote request", quoteNo, customer.org, customer.name, quote.totalQty, quote.total, { recorded, mailed });
 
-  if (!recorded && !mailed) {
+  if (!recorded && !mailed && !saved) {
     return res.status(502).json({
       ok: false,
       message: `접수 중 문제가 생겼습니다. 번거로우시겠지만 전화(${SUPPLIER.mobile})로 문의해 주세요.`,

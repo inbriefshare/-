@@ -46,7 +46,33 @@
     <header class="topbar"><h1 id="title">거래 목록</h1></header>
 
     <div class="page" data-page="deals">
-      <div class="alert alert-info">거래 목록(단계 체크·기관 메모·새 기관 등록)은 데이터 저장 방식이 정해지면 이 자리에 연결됩니다.</div>
+      <div id="db-missing" class="alert alert-info" hidden>DB가 아직 연결되지 않아 거래 목록을 쓸 수 없습니다. 견적서 만들기와 견적 요청서는 바로 쓸 수 있습니다.</div>
+      <div id="deals-wrap">
+        <div class="kpis panel" id="kpis"></div>
+        <section class="panel">
+          <div class="toolbar">
+            <div class="seg" id="tabs">
+              <button type="button" data-tab="open" aria-pressed="true">진행 중 <span class="count"></span></button>
+              <button type="button" data-tab="unpaid" aria-pressed="false">입금 대기 <span class="count"></span></button>
+              <button type="button" data-tab="done" aria-pressed="false">완료 <span class="count"></span></button>
+              <button type="button" data-tab="all" aria-pressed="false">전체 <span class="count"></span></button>
+            </div>
+            <input id="search" class="input search" type="search" placeholder="기관·담당자 검색">
+            <span class="grow"></span>
+            <button type="button" class="btn btn-primary" id="new-deal">+ 새 기관</button>
+          </div>
+          <div class="table-wrap">
+            <table class="table deals">
+              <thead><tr>
+                <th>접수일</th><th>기관</th><th>담당자</th><th class="num">1·2·3권</th><th class="num">금액</th>
+                <th class="c">견적</th><th class="c">확정</th><th class="c">인쇄</th><th class="c">발송</th><th class="c">입금</th><th class="c">서류</th><th>메모</th>
+              </tr></thead>
+              <tbody id="deal-rows"></tbody>
+            </table>
+          </div>
+          <div class="empty" id="deals-empty" hidden>해당하는 거래가 없습니다.</div>
+        </section>
+      </div>
     </div>
 
     <div class="page" data-page="quote" hidden>
@@ -79,6 +105,16 @@
           </div>
         </aside>
       </form>
+      <form id="cmp-form" class="panel" style="margin-top:24px">
+        <div class="panel-head"><h2>가격 비교표 <span class="hint">내부 검토용</span></h2>
+          <div class="seg" id="cmp-count"><button type="button" data-n="1" aria-pressed="true">비교 1개</button><button type="button" data-n="2" aria-pressed="false">비교 2개</button></div></div>
+        <div class="panel-body grid">
+          <p class="hint" style="margin:0">위 견적과 같은 수량으로, 직접 입력한 비교 기준가를 나란히 계산합니다. '내부 검토용'이 찍힌 표로만 나가고 업체 정보·직인은 들어가지 않습니다.</p>
+          <div class="grid two" id="cmp-cols"></div>
+          <div id="cmp-err" class="alert alert-err" hidden></div>
+          <div><button class="btn">비교표 PDF 내려받기</button></div>
+        </div>
+      </form>
     </div>
 
     <div class="page" data-page="rfq" hidden>
@@ -110,6 +146,12 @@
     </div>
   </div>
 </div>
+<!-- 오른쪽 상세 창 -->
+<div class="sheet-scrim" id="scrim" hidden></div>
+<aside class="sheet" id="sheet" hidden aria-modal="true" role="dialog">
+  <div class="sheet-head"><div><div class="hint" id="sheet-kicker"></div><h2 id="sheet-title"></h2></div><button type="button" class="sheet-close" id="sheet-close" aria-label="닫기">✕</button></div>
+  <div class="sheet-body" id="sheet-body"></div>
+</aside>
 <script src="/admin/admin.js" defer></script>
 </body>
 </html>
