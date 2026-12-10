@@ -252,6 +252,7 @@ const COLS = [
   ["confirm", "확정"],
   ["print", "인쇄"],
   ["ship", "발송"],
+  ["doc_invoice", "계산서"],
   ["paid", "입금"],
   ["done", "완료"],
 ];
@@ -303,7 +304,15 @@ function memoSummary(memo) {
 const telHref = (p) => `tel:${String(p).replace(/[^\d+]/g, "")}`;
 
 // 별표한 거래가 맨 위, 그 안에서는 최근 접수 순
-const byStar = (a, b) => Boolean(b.starred_at) - Boolean(a.starred_at) || new Date(b.created_at) - new Date(a.created_at);
+// 정렬: 별표 → 기한이 빠른 순(기한 없는 건은 아래) → 최근 접수 순
+const byStar = (a, b) =>
+  Boolean(b.starred_at) - Boolean(a.starred_at) ||
+  (a.todo_due || "9999") .localeCompare(b.todo_due || "9999") ||
+  new Date(b.created_at) - new Date(a.created_at);
+// 날짜 도우미 (한국 시간 기준 'YYYY-MM-DD')
+const kstYmd = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul" }).format(d);
+const mdOf = (ymd) => (ymd ? `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}` : "");
+const dueCls = (ymd) => (!ymd ? "" : ymd < kstYmd() ? "late" : ymd === kstYmd() ? "today" : "");
 function filtered() {
   const term = $("#search").value.trim();
   return DEALS.filter((d) => {
@@ -369,12 +378,21 @@ function dealRow(d, more = 0, open = false) {
       <td class="num">${qtyText(d)}</td>
       <td class="num">${won(d.total)}</td>
       ${COLS.map(([k, label]) => {
+        if (k === "doc_invoice") return `<td class="c">${invoiceCell(d)}</td>`;
         const st = stepState(d, k);
         const title = d.steps[k] ? `${fullDate(d.steps[k].at)} ${d.steps[k].by}` : label;
         return `<td class="c"><button class="tick" role="checkbox" aria-checked="${st}" data-step="${k}" title="${esc(title)}" aria-label="${label}">${st === "true" ? "✓" : st === "mixed" ? "–" : ""}</button></td>`;
       }).join("")}
-      <td class="memo" title="${esc(d.memo)}">${esc(memoSummary(d.memo))}</td>
+      <td class="todo ${d.steps.done ? "" : dueCls(d.todo_due)}">${d.todo || d.todo_due ? `${esc(d.todo)}${d.todo_due ? `<span class="due">${mdOf(d.todo_due)}${d.todo ? "" : " 기한"}</span>` : ""}` : '<span class="muted">—</span>'}</td>
       <td class="c"><button type="button" class="row-x" data-ignore="${d.ignored_at ? 0 : 1}" title="${d.ignored_at ? `되돌리기 (${esc(d.ignored_by || "")} 무시함)` : "무시 (취소선)"}" aria-label="${d.ignored_at ? "되돌리기" : "무시"}">${d.ignored_at ? "↺" : "✕"}</button></td></tr>`;
+}
+
+// 계산서 칸: 미정 → '12/11 예정' → 발행 체크 시 '✓ 12/11'
+function invoiceCell(d) {
+  const s = d.steps.doc_invoice;
+  if (s) return `<button type="button" class="inv issued" data-step="doc_invoice" title="${esc(`${fullDate(s.at)} ${s.by} 발행 체크`)}">✓ ${mdOf(kstYmd(new Date(s.at)))}</button>`;
+  if (d.invoice_date) return `<button type="button" class="inv ${dueCls(d.invoice_date)}" data-step="doc_invoice" title="발행 예정일. 누르면 발행 체크">${mdOf(d.invoice_date)} 예정</button>`;
+  return `<button type="button" class="inv none" data-step="doc_invoice" title="발행 예정일은 거래 창에서 적습니다. 누르면 발행 체크">미정</button>`;
 }
 
 // 체크·무시 직후 잠깐 '되돌리기'를 띄운다
@@ -443,9 +461,9 @@ function applyFrom(id, src, body) {
   const cur = DEALS.find((x) => x.id === id);
   if (!cur) return;
   const next = { ...cur, ...pickServer(src, body), steps: { ...cur.steps } };
-  if (body.step) {
-    if (src.steps[body.step]) next.steps[body.step] = src.steps[body.step];
-    else delete next.steps[body.step];
+  for (const k of body.step === "doc_invoice" && body.value ? ["doc_invoice", "doc_statement"] : body.step ? [body.step] : []) {
+    if (src.steps[k]) next.steps[k] = src.steps[k];
+    else delete next.steps[k];
   }
   replaceDeal(next);
 }
@@ -453,7 +471,16 @@ const pickServer = (d, body) =>
   body.action === "star" ? { starred_at: d.starred_at, starred_by: d.starred_by } : body.action === "ignore" ? { ignored_at: d.ignored_at, ignored_by: d.ignored_by } : {};
 const mark = () => ({ at: new Date().toISOString(), by: $("#me").textContent || "" });
 function check(id, step, value) {
-  return optimistic(id, (d) => (value ? (d.steps[step] = mark()) : delete d.steps[step]), { action: "check", id, step, value });
+  return optimistic(
+    id,
+    (d) => {
+      if (value) {
+        d.steps[step] = mark();
+        if (step === "doc_invoice" && !d.steps.doc_statement) d.steps.doc_statement = d.steps[step];
+      } else delete d.steps[step];
+    },
+    { action: "check", id, step, value },
+  );
 }
 const setStar = (id, value) =>
   optimistic(id, (d) => { d.starred_at = value ? new Date().toISOString() : null; d.starred_by = value ? $("#me").textContent : null; }, { action: "star", id, value });
@@ -491,7 +518,7 @@ $("#deal-rows").addEventListener("click", (e) => {
     toast(value ? "무시 목록으로 옮겼습니다" : "되돌렸습니다", () => setIgnore(id, !value));
     return setIgnore(id, value);
   }
-  const tick = e.target.closest(".tick");
+  const tick = e.target.closest(".tick, .inv");
   if (tick) {
     e.stopPropagation();
     const d = DEALS.find((x) => x.id === id);
@@ -524,6 +551,13 @@ function dealForm(d) {
   const p = (id) => (d?.prices?.[id] ?? "");
   return `
   <form id="deal-form" class="grid">
+    <div class="todo-box grid">
+      <div class="field"><label for="f-todo">다음 할 일</label><input id="f-todo" class="input" maxlength="100" value="${v(d?.todo)}" placeholder="예: 계산서 발행, 결제 확인, 고유번호증 받기"></div>
+      <div class="grid two">
+        <div class="field"><label for="f-todo-due">기한</label><input id="f-todo-due" class="input" type="date" value="${v(d?.todo_due)}"></div>
+        <div class="field"><label for="f-inv-date">계산서 발행 예정일</label><input id="f-inv-date" class="input" type="date" value="${v(d?.invoice_date)}"></div>
+      </div>
+    </div>
     ${COMPANIES.length > 1 ? `<div class="field"><label for="f-company">청구 업체</label><select id="f-company" class="select">${COMPANIES.map((c) => `<option value="${c.id}" ${(d?.company_id || COMPANIES[0].id) === c.id ? "selected" : ""}>${esc(c.code)} · ${esc(c.name)}</option>`).join("")}</select></div>` : ""}
     ${d ? "" : `<div class="field suggest"><label for="f-org">기관명</label><input id="f-org" class="input" required autocomplete="off" placeholder="이름을 치면 예전 기관이 나옵니다"><ul id="org-suggest" hidden></ul></div>`}
     <div class="grid two">
@@ -578,13 +612,16 @@ function formValues() {
     address: $("#f-addr").value,
     invoiceEmail: $("#f-inv").value,
     memo: $("#f-memo").value,
+    todo: $("#f-todo").value,
+    todoDue: $("#f-todo-due").value,
+    invoiceDate: $("#f-inv-date").value,
     companyId: $("#f-company") ? Number($("#f-company").value) : 0,
   };
 }
 
 function openDeal(d, focusDocs) {
   const steps = d
-    ? `<div><p class="section-title">진행 단계 <span class="hint">체크하면 날짜와 이름이 남습니다</span></p><div class="steps">${[...COLS.filter(([k]) => k !== "done"), ...DOCS, ["done", "완료"]]
+    ? `<div><p class="section-title">진행 단계 <span class="hint">체크하면 날짜와 이름이 남습니다</span></p><div class="steps">${[...COLS.filter(([k]) => k !== "done"), ...DOCS.filter(([k]) => !COLS.some(([c]) => c === k)), ["done", "완료"]]
         .map(([k, label]) => {
           const s = d.steps[k];
           return `<label class="step"><button type="button" class="tick" role="checkbox" aria-checked="${s ? "true" : "false"}" data-step="${k}">${s ? "✓" : ""}</button><span>${label}<small>${s ? `${fullDate(s.at)} · ${esc(s.by)}` : "&nbsp;"}</small></span></label>`;

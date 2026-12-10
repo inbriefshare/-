@@ -106,6 +106,9 @@ create table if not exists quote_log (
   created_by text not null default '',
   created_at timestamptz not null default now()
 );
+alter table deals add column if not exists todo text not null default '';
+alter table deals add column if not exists todo_due text not null default '';
+alter table deals add column if not exists invoice_date text not null default '';
 create index if not exists quote_log_created on quote_log(created_at desc);
 -- 청구 업체는 인브리프(A)만 쓴다 (이용헌, 2026-12-10). 예전에 넣었던 B·C를 지우고 그 업체로 잡힌 거래는 기본(A)으로 돌린다.
 update deals set company_id = null where company_id in (select id from companies where code in ('B','C') and name in ('KPC 프린팅','트래블고고'));

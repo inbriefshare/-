@@ -166,3 +166,20 @@ button,input,select,textarea{font:inherit;color:inherit}
 .deals tr.fresh td{background:#eef6ff}
 .deals tr.fresh td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
 .src.new{color:#fff;background:var(--accent)}
+.inv{all:unset;cursor:pointer;font-size:.75rem;font-weight:600;white-space:nowrap;padding:3px 7px;border-radius:6px;border:1px solid var(--rule);color:var(--ink-2)}
+.inv.none{color:var(--ink-3);border-style:dashed}
+.inv.issued{background:#0f7a3d;border-color:#0f7a3d;color:#fff}
+.inv.today{background:#fff3e0;border-color:#f0a030;color:#b35c00}
+.inv.late{background:#fdecea;border-color:#e0786e;color:#b4231a}
+.table td.todo{max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.table td.todo .due{margin-left:6px;font-size:.75rem;font-weight:700;color:var(--ink-3)}
+.table td.todo.today .due{color:#d27600}
+.table td.todo.late .due{color:#c62828}
+.table td.todo.late{color:#c62828}
+.table td.todo .muted{color:var(--ink-3)}
+.todo-box{padding:12px;border-radius:var(--radius);background:var(--accent-soft)}
+/* 열이 늘어나 화면을 넘지 않게: 단계 칸은 좁게, 기관 칸은 줄바꿈 허용 */
+.deals th,.deals td{padding:0 8px}
+.deals th.c,.deals td.c{width:42px;padding:0 2px}
+.deals td:nth-child(3){white-space:normal;min-width:200px;padding-top:6px;padding-bottom:6px;line-height:1.5}
+.deals td.contact{max-width:150px;overflow:hidden;text-overflow:ellipsis}

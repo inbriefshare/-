@@ -57,11 +57,16 @@ async function dealFields(body, user) {
     total: quote.total,
     due_date: clean(body.dueDate, 30),
     memo: String(body.memo ?? "").replace(/\r\n?/g, "\n").trim().slice(0, 1000),
+    // 다음 할 일·기한, 계산서 발행 예정일 (날짜는 'YYYY-MM-DD' 글자로 둔다: 시간대 때문에 하루 밀리지 않게)
+    todo: clean(body.todo, 100),
+    todo_due: ymdOnly(body.todoDue),
+    invoice_date: ymdOnly(body.invoiceDate),
     created_by: user.name,
   };
 }
 
 const MAX_FILE = 3 * 1024 * 1024;
+const ymdOnly = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : "");
 const clean = (v, max) => String(v ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
 const fileSafe = (s) => s.replace(/[\/\\:*?"<>|]/g, "_");
 
@@ -282,9 +287,9 @@ async function dataAction(body, user, res) {
       const f = await dealFields(body, user);
       const org = await upsertOrg(orgName, { address: clean(body.address, 120), invoice_email: clean(body.invoiceEmail, 100) });
       const r = await q(
-        `insert into deals (org_id, source, contact_name, phone, email, qty, prices, color, discount_rate, shipping, total, due_date, memo, created_by, company_id)
-         values ($1,'manual',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,
-        [org.id, f.contact_name, f.phone, f.email, f.qty, f.prices, f.color, f.discount_rate, f.shipping, f.total, f.due_date, f.memo, f.created_by, f.company_id],
+        `insert into deals (org_id, source, contact_name, phone, email, qty, prices, color, discount_rate, shipping, total, due_date, memo, created_by, company_id, todo, todo_due, invoice_date)
+         values ($1,'manual',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) returning id`,
+        [org.id, f.contact_name, f.phone, f.email, f.qty, f.prices, f.color, f.discount_rate, f.shipping, f.total, f.due_date, f.memo, f.created_by, f.company_id, f.todo, f.todo_due, f.invoice_date],
       );
       const d = await q(`${DEAL_SQL} where d.id = $1`, [r.rows[0].id]);
       return res.status(200).json({ ok: true, deal: d.rows[0] });
@@ -301,8 +306,8 @@ async function dataAction(body, user, res) {
       const paid = Math.max(0, Math.floor(Number(body.paidAmount) || 0));
       await q(
         `update deals set contact_name=$2, phone=$3, email=$4, qty=$5, prices=$6, color=$7, discount_rate=$8, shipping=$9, total=$10,
-         due_date=$11, memo=$12, paid_amount=$13, company_id=$14, updated_at=now() where id=$1`,
-        [id, f.contact_name, f.phone, f.email, f.qty, f.prices, f.color, f.discount_rate, f.shipping, f.total, f.due_date, f.memo, paid, f.company_id],
+         due_date=$11, memo=$12, paid_amount=$13, company_id=$14, todo=$15, todo_due=$16, invoice_date=$17, updated_at=now() where id=$1`,
+        [id, f.contact_name, f.phone, f.email, f.qty, f.prices, f.color, f.discount_rate, f.shipping, f.total, f.due_date, f.memo, paid, f.company_id, f.todo, f.todo_due, f.invoice_date],
       );
       const d = await q(`${DEAL_SQL} where d.id = $1`, [id]);
       return res.status(200).json({ ok: true, deal: d.rows[0] });
@@ -313,6 +318,8 @@ async function dataAction(body, user, res) {
       if (body.value) {
         const mark = JSON.stringify({ at: new Date().toISOString(), by: user.name });
         await q(`update deals set steps = jsonb_set(steps, array[$2::text], $3::jsonb), updated_at = now() where id = $1`, [id, step, mark]);
+        // 거래명세표는 계산서와 같은 날 함께 보낸다: 계산서를 체크하면 명세표도 (비어 있을 때만) 체크
+        if (step === "doc_invoice") await q(`update deals set steps = jsonb_set(steps, '{doc_statement}', $2::jsonb) where id = $1 and not (steps ? 'doc_statement')`, [id, mark]);
       } else {
         await q(`update deals set steps = steps - $2::text, updated_at = now() where id = $1`, [id, step]);
       }
