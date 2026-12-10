@@ -437,7 +437,7 @@ function openDeal(d, focusDocs) {
         <label class="btn" style="margin-top:8px">파일 올리기<input type="file" id="file-input" multiple hidden></label><div id="file-err" class="alert alert-err" hidden style="margin-top:8px"></div></div>
       <div><p class="section-title">기관 <button type="button" class="link" id="open-org">메모·지난 거래 보기${d.note_count ? ` (${d.note_count})` : ""}</button></p></div>`
     : "";
-  openSheet(d ? `${{ chatbot: "챗봇 접수", sheet: "챗봇 접수(시트에서 가져옴)" }[d.source] || "직접 등록"} · ${fullDate(d.created_at)}${d.quote_no ? " · " + d.quote_no : ""}` : "새 기관 등록", d ? d.org_name : "새 거래", steps + dealForm(d));
+  openSheet(d ? `${{ chatbot: "챗봇 접수", sheet: "챗봇 접수(시트에서 가져옴)", sheet_demand: "수요 문의 시트에서 가져옴" }[d.source] || "직접 등록"} · ${fullDate(d.created_at)}${d.quote_no ? " · " + d.quote_no : ""}` : "새 기관 등록", d ? d.org_name : "새 거래", steps + dealForm(d));
 
   if (d) {
     $("#sheet-body .steps").addEventListener("click", async (e) => {
@@ -614,7 +614,7 @@ function parseTsv(text) {
 $("#import-sheet").addEventListener("click", () => {
   openSheet("한 번만 하면 됩니다", "기존 구글 시트 가져오기", `<form id="import-form" class="grid">
     <p class="hint" style="margin:0">구글 시트에서 탭 하나를 머리글 줄까지 포함해 통째로 선택하고(Ctrl+A) 복사해 아래에 붙여 넣어 주세요. 탭마다 한 번씩 하면 됩니다.</p>
-    <ul class="hint" style="margin:0;padding-left:18px"><li><b>견적요청</b> 탭: 거래 목록에 들어갑니다. 이미 있는 접수번호와 '테스트' 기관은 건너뜁니다.</li><li><b>수요 문의</b> 탭: 각 기관의 메모로 들어갑니다. 같은 내용은 두 번 들어가지 않습니다.</li></ul>
+    <ul class="hint" style="margin:0;padding-left:18px"><li><b>견적요청</b> 탭: 거래 목록에 들어갑니다. 이미 있는 접수번호와 '테스트' 기관은 건너뜁니다.</li><li><b>수요 문의</b> 탭: 줄마다 거래와 기관 메모로 들어갑니다. 같은 줄은 두 번 들어가지 않습니다.</li></ul>
     <textarea id="import-text" class="input" rows="10" style="height:200px;font-size:12px" placeholder="여기에 붙여 넣기"></textarea>
     <div id="import-msg" class="alert" hidden></div>
     <div><button class="btn btn-primary">가져오기</button></div></form>`);
@@ -633,7 +633,7 @@ $("#import-sheet").addEventListener("click", () => {
         return;
       }
       msg.className = "alert alert-info";
-      msg.textContent = `${j.kind === "quote" ? "거래" : "기관 메모"} ${j.added}건을 가져왔습니다. ${j.skipped}줄은 건너뛰었습니다.`;
+      msg.textContent = j.kind === "quote" ? `거래 ${j.added}건을 가져왔습니다. ${j.skipped}줄은 건너뛰었습니다.` : `거래 ${j.dealsAdded}건, 기관 메모 ${j.added}건을 가져왔습니다.`;
       $("#import-text").value = "";
       loadDeals();
     } finally {

@@ -1,6 +1,7 @@
 // 관리자 화면 API (/admin 에서 호출)
 // POST {action:"login", passcode, name} / {action:"logout"} / GET -> 로그인 상태
 // POST {action:"quotePdf", ...}  견적서 PDF (권수·단가·할인율·택배비 지정)
+import { createHash } from "node:crypto";
 import { computeCustomQuote, PRODUCTS } from "./_business.js";
 import { buildQuotePdf, buildSimpleQuotePdf } from "./_quotePdf.js";
 import { checkPasscode, currentUser, loginCookie, logoutCookie } from "./_auth.js";
@@ -345,11 +346,16 @@ async function importSheet(body, user) {
     return { kind: "quote", added, skipped };
   }
 
-  // 수요 문의: 칸 이름이 있는 앞쪽은 "이름: 값"으로, 머리글 없는 뒤쪽 칸은 비고로 붙인다.
+  // 수요 문의: 줄마다 기관 메모 + 거래 한 건. 칸 이름이 있는 앞쪽은 "이름: 값"으로, 머리글 없는 뒤쪽 칸은 비고로 붙인다.
+  // 거래는 줄 내용으로 만든 번호(S-…)로 중복을 막고, 같은 기관의 7일 안 거래(챗봇 접수 등)가 있으면 만들지 않는다.
   const iOrg = col("소속");
+  const iDate = col("날짜");
+  let last = { y: 2025, m: 8, d: 1 };
+  let dealsAdded = 0;
   for (const r of rows.slice(hi + 1)) {
     const org = clean(r[iOrg], 60);
-    if (!org) { skipped++; continue; }
+    if (!org || !/[가-힣A-Za-z]/.test(org)) { skipped++; continue; }
+    last = sheetDate(r[iDate], last);
     const parts = [];
     r.forEach((v, i) => {
       if (!v || i === iOrg || v === "0") return;
@@ -359,9 +365,76 @@ async function importSheet(body, user) {
     const text = `[수요 문의 시트] ${parts.join(" · ")}`.slice(0, 2000);
     const o = await upsertOrg(org);
     const dup = await q(`select 1 from org_notes where org_id = $1 and body = $2`, [o.id, text]);
-    if (dup.rowCount) { skipped++; continue; }
-    await q(`insert into org_notes (org_id, author, body) values ($1, $2, $3)`, [o.id, by, text]);
-    added++;
+    if (!dup.rowCount) {
+      await q(`insert into org_notes (org_id, author, body) values ($1, $2, $3)`, [o.id, by, text]);
+      added++;
+    }
+
+    const key = "S-" + createHash("sha1").update(r.join("\t")).digest("hex").slice(0, 10).toUpperCase();
+    const at = `${last.y}-${String(last.m).padStart(2, "0")}-${String(last.d).padStart(2, "0")}T12:00:00+09:00`;
+    const exists = await q(
+      `select 1 from deals where quote_no = $1 or (org_id = $2 and source <> 'sheet_demand' and abs(extract(epoch from (created_at - $3::timestamptz))) < 7*86400)`,
+      [key, o.id, at],
+    );
+    if (exists.rowCount) continue;
+    const g = (name) => { const i = col(name); return i >= 0 ? r[i] || "" : ""; };
+    const qty = sheetQty(g("종류"), g("필요 권수"));
+    const all = r.join(" ");
+    const stamp = { at, by: "시트" };
+    const steps = {};
+    if (/견적/.test(all) || g("금액")) steps.quote = stamp;
+    if (/결재\s*확인|계약/.test(all)) steps.confirm = stamp;
+    if (/(배송|발송)\s*완료/.test(all)) steps.ship = stamp;
+    if (/입금/.test(all) && !/입금\s*(확인\s*)?필요|입금\s*확인\s*후|이후\s*입금/.test(all)) steps.paid = stamp;
+    let total = 0;
+    if (qty.v1 + qty.v2 + qty.v3 > 0) total = computeCustomQuote({ qty }).total;
+    await q(
+      `insert into deals (org_id, quote_no, source, contact_name, phone, email, qty, total, memo, steps, created_by, created_at, updated_at)
+       values ($1,$2,'sheet_demand',$3,$4,$5,$6,$7,$8,$9,$10,$11,now())`,
+      [o.id, key, clean(r[iOrg + 1], 40), clean([r[iOrg + 2], /@/.test(r[iOrg + 3] || "") ? "" : r[iOrg + 3]].filter(Boolean).join(" / "), 60),
+       clean(/@/.test(r[iOrg + 3] || "") ? r[iOrg + 3] : "", 100),
+       JSON.stringify(qty), total, text.replace("[수요 문의 시트] ", "").slice(0, 1000), JSON.stringify(steps), by, at],
+    );
+    dealsAdded++;
   }
-  return { kind: "demand", added, skipped };
+  return { kind: "demand", added, dealsAdded, skipped };
+}
+
+// 시트의 제각각인 날짜("2025. 8. 11", "8.12", "25.12.03", "261123", "20261207", "5/20")를 읽는다. 빈 칸·연도 없음은 앞 줄을 따른다.
+function sheetDate(v, last) {
+  const s = String(v || "").trim();
+  const digits = s.replace(/\D/g, "");
+  let y = last.y, m, d;
+  if (/^\d{8}$/.test(s)) [y, m, d] = [+digits.slice(0, 4), +digits.slice(4, 6), +digits.slice(6, 8)];
+  else if (/^\d{6}$/.test(s)) [y, m, d] = [2000 + +digits.slice(0, 2), +digits.slice(2, 4), +digits.slice(4, 6)];
+  else {
+    const p = s.split(/[^0-9]+/).filter(Boolean).map(Number);
+    if (p.length >= 3) [y, m, d] = [p[0] < 100 ? 2000 + p[0] : p[0], p[1], p[2]];
+    else if (p.length === 2) [m, d] = p;
+    else return last;
+  }
+  if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31)) return last;
+  return { y, m, d };
+}
+
+// "1권 800권 / 2권 800권", "각 50권"(종류 1,2,3), "552권"(종류 1권) 같은 글에서 권수를 뽑는다. 못 읽으면 0으로 두고 메모에 원문이 남는다.
+function sheetQty(kind, need) {
+  const qty = { v1: 0, v2: 0, v3: 0 };
+  const n = (x) => Number(String(x).replace(/,/g, "")) || 0;
+  const both = `${kind} ${need}`;
+  let hit = false;
+  for (const src of [String(need), both]) {
+    for (const m of src.matchAll(/([123])\s*권\s*[\/:]?\s*(\d[\d,]*)/g)) {
+      if (n(m[2]) >= 5) { qty[`v${m[1]}`] += n(m[2]); hit = true; }
+    }
+    if (hit) return qty;
+  }
+  const kinds = [...new Set((String(kind).match(/[123]/g) || []))];
+  const each = /각\s*(\d[\d,]*)/.exec(both);
+  const first = /(\d[\d,]*)/.exec(String(need));
+  const num = each ? n(each[1]) : first ? n(first[1]) : 0;
+  if (!num || num > 20000) return qty;
+  if (!kinds.length) qty.v1 = num;
+  else for (const k of kinds) qty[`v${k}`] = num;
+  return qty;
 }
