@@ -7,8 +7,8 @@ import { buildQuotePdf, buildSimpleQuotePdf } from "./_quotePdf.js";
 import { checkPasscode, currentUser, loginCookie, logoutCookie } from "./_auth.js";
 import { dbConfigured, q, upsertOrg } from "./_db.js";
 
-// 거래 줄의 체크 칸. 서류는 세 가지를 모두 체크해야 끝난다.
-export const STEPS = ["quote", "confirm", "print", "ship", "paid", "doc_statement", "doc_invoice", "doc_cert"];
+// 거래 줄의 체크 칸. "done"(완료)을 체크하면 다른 칸과 상관없이 끝난 거래로 본다.
+export const STEPS = ["quote", "confirm", "print", "ship", "paid", "doc_statement", "doc_invoice", "doc_cert", "done"];
 
 const DEAL_SQL = `select d.*, c.code as company_code, c.name as company_name, o.name as org_name, o.address as org_address, o.invoice_email as org_invoice_email,
   (select count(*) from org_notes n where n.org_id = o.id)::int as note_count,

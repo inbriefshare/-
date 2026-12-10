@@ -227,7 +227,7 @@ const COLS = [
   ["print", "인쇄"],
   ["ship", "발송"],
   ["paid", "입금"],
-  ["docs", "서류"],
+  ["done", "완료"],
 ];
 const DOCS = [
   ["doc_statement", "거래명세표"],
@@ -245,15 +245,11 @@ const fullDate = (iso) =>
   new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 
 function stepState(d, key) {
-  if (key === "docs") {
-    const n = DOCS.filter(([k]) => d.steps[k]).length;
-    return n === 3 ? "true" : n ? "mixed" : "false";
-  }
   if (key === "paid" && !d.steps.paid && d.paid_amount > 0) return "mixed";
   return d.steps[key] ? "true" : "false";
 }
-const isDone = (d) => COLS.every(([k]) => stepState(d, k) === "true");
-const unpaid = (d) => !d.steps.paid && (d.steps.confirm || d.steps.ship);
+const isDone = (d) => Boolean(d.steps.done);
+const unpaid = (d) => !d.steps.done && !d.steps.paid && (d.steps.confirm || d.steps.ship);
 const qtyText = (d) => ["v1", "v2", "v3"].map((k) => d.qty?.[k] || 0).join("·");
 
 function filtered() {
@@ -280,7 +276,7 @@ function renderDeals() {
       counts.unpaid++;
       unpaidSum += Math.max(0, d.total - d.paid_amount);
     }
-    if (d.steps.confirm && !d.steps.ship) unshipped += ["v1", "v2", "v3"].reduce((s, k) => s + (d.qty?.[k] || 0), 0);
+    if (!d.steps.done && d.steps.confirm && !d.steps.ship) unshipped += ["v1", "v2", "v3"].reduce((s, k) => s + (d.qty?.[k] || 0), 0);
   }
   document.querySelectorAll("#tabs button").forEach((b) => {
     b.setAttribute("aria-pressed", b.dataset.tab === TAB);
@@ -302,7 +298,7 @@ function renderDeals() {
       <td class="num">${won(d.total)}</td>
       ${COLS.map(([k, label]) => {
         const st = stepState(d, k);
-        const title = k === "docs" ? "거래명세표·계산서·이수증" : d.steps[k] ? `${fullDate(d.steps[k].at)} ${d.steps[k].by}` : label;
+        const title = d.steps[k] ? `${fullDate(d.steps[k].at)} ${d.steps[k].by}` : label;
         return `<td class="c"><button class="tick" role="checkbox" aria-checked="${st}" data-step="${k}" title="${esc(title)}" aria-label="${label}">${st === "true" ? "✓" : st === "mixed" ? "–" : ""}</button></td>`;
       }).join("")}
       <td class="memo">${esc(d.memo)}</td>
@@ -352,7 +348,6 @@ $("#deal-rows").addEventListener("click", (e) => {
   if (tick) {
     e.stopPropagation();
     const d = DEALS.find((x) => x.id === id);
-    if (tick.dataset.step === "docs") return openDeal(d, true); // 서류는 세 가지라 상세 창에서
     return check(id, tick.dataset.step, stepState(d, tick.dataset.step) !== "true");
   }
   openDeal(DEALS.find((x) => x.id === id));
@@ -438,7 +433,7 @@ function formValues() {
 
 function openDeal(d, focusDocs) {
   const steps = d
-    ? `<div><p class="section-title">진행 단계 <span class="hint">체크하면 날짜와 이름이 남습니다</span></p><div class="steps">${[...COLS.filter(([k]) => k !== "docs"), ...DOCS]
+    ? `<div><p class="section-title">진행 단계 <span class="hint">체크하면 날짜와 이름이 남습니다</span></p><div class="steps">${[...COLS.filter(([k]) => k !== "done"), ...DOCS, ["done", "완료"]]
         .map(([k, label]) => {
           const s = d.steps[k];
           return `<label class="step"><button type="button" class="tick" role="checkbox" aria-checked="${s ? "true" : "false"}" data-step="${k}">${s ? "✓" : ""}</button><span>${label}<small>${s ? `${fullDate(s.at)} · ${esc(s.by)}` : "&nbsp;"}</small></span></label>`;
