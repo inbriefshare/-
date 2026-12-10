@@ -594,7 +594,7 @@ function openDeal(d, focusDocs) {
   });
 }
 // ── 택배 라벨: 보내는 곳은 고정, 받는 곳은 기관 주소. 숨은 프레임에서 바로 인쇄 창을 띄운다.
-const SENDER = { name: "상상력놀이터 출판사", address: "경기 고양시 일산동구 정발산로 39" };
+const SENDER = { name: "상상력놀이터 출판사", address: "경기 고양시 일산동구 정발산로 39", tel: "010-8260-3318" };
 function printLabel(to) {
   const box = (title, name, lines) => `<section><h2>${title}</h2><p class="name">${esc(name)}</p>${lines.filter(Boolean).map((l) => `<p>${esc(l)}</p>`).join("")}</section>`;
   const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>택배 라벨</title>
@@ -604,7 +604,7 @@ section{border:2px solid #000;border-radius:6px;padding:8mm 10mm;margin-bottom:1
 h2{margin:0 0 4mm;font-size:13pt;font-weight:700;letter-spacing:.1em}
 p{margin:0 0 2mm;font-size:18pt;line-height:1.4}.name{font-size:24pt;font-weight:800}
 .to{border-width:3px}.to p{font-size:22pt}.to .name{font-size:30pt}</style></head><body>
-${box("보내는 곳", SENDER.name, [SENDER.address])}
+${box("보내는 곳", SENDER.name, [SENDER.address, SENDER.tel])}
 ${box("받는 곳", to.org, [to.address, [to.name && `${to.name} 님`, to.phone].filter(Boolean).join("  ")]).replace("<section>", '<section class="to">')}
 </body></html>`;
   const f = Object.assign(document.createElement("iframe"), { style: "position:fixed;width:0;height:0;border:0;right:0;bottom:0" });
