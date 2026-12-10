@@ -118,29 +118,6 @@ $("#quote-form").addEventListener("submit", (e) => {
   download({ action: "quotePdf", ...quoteInput() }, $("#q-err"), $("#q-download"));
 });
 
-// ── 견적 요청서
-$("#rfq-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const qty = {};
-  for (const p of PRODUCTS) qty[p.id] = Number($(`#r-qty-${p.id}`).value) || 0;
-  download(
-    {
-      action: "rfqPdf",
-      vendor: $("#r-vendor").value,
-      project: $("#r-project").value,
-      qty,
-      color: $("#r-color").value,
-      dueDate: $("#r-due").value,
-      note: $("#r-note").value,
-    },
-    $("#r-err"),
-    e.submitter,
-  );
-});
-
-
-
-
 // ── 가격 비교표 (내부 검토용)
 let CMP_N = 1;
 const CMP_DEFAULT = ["비교 1", "비교 2"];
@@ -531,9 +508,6 @@ const noteHtml = (n) => `<div class="note"><div class="meta"><span>${esc(n.autho
       <td><input id="q-qty-${p.id}" class="input num" type="number" min="0" step="1" placeholder="0"></td>
       <td><input id="q-price-${p.id}" class="input num" type="number" min="0" step="10" value="${p.price}"></td>
       <td class="num" id="q-amt-${p.id}"></td></tr>`,
-  ).join("");
-  $("#r-qty").innerHTML = PRODUCTS.map(
-    (p) => `<div class="field"><label for="r-qty-${p.id}">${shortName(p)} 부수</label><input id="r-qty-${p.id}" class="input num" type="number" min="0" step="1" placeholder="0"></div>`,
   ).join("");
   $("#app").hidden = false;
   renderCmp();

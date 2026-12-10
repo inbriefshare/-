@@ -1,9 +1,8 @@
 // 관리자 화면 API (/admin 에서 호출)
 // POST {action:"login", passcode, name} / {action:"logout"} / GET -> 로그인 상태
 // POST {action:"quotePdf", ...}  견적서 PDF (권수·단가·할인율·택배비 지정)
-// POST {action:"rfqPdf", ...}    다른 업체에 보낼 견적 요청서 PDF (가격 없음)
 import { computeCustomQuote, PRODUCTS } from "./_business.js";
-import { buildQuotePdf, buildRfqPdf, buildCompareTablePdf } from "./_quotePdf.js";
+import { buildQuotePdf, buildCompareTablePdf } from "./_quotePdf.js";
 import { checkPasscode, currentUser, loginCookie, logoutCookie } from "./_auth.js";
 import { dbConfigured, q, upsertOrg } from "./_db.js";
 
@@ -134,30 +133,6 @@ export default async function handler(req, res) {
     if (!others.length) return res.status(400).json({ ok: false, message: "비교 기준을 하나 이상 적어 주세요." });
     const pdf = await buildCompareTablePdf({ date: new Date(), project: clean(body.org, 60), ours, others });
     return sendPdf(res, pdf, fileSafe(`가격비교표_내부용_${clean(body.org, 60) || "검토"}.pdf`));
-  }
-
-  if (body.action === "rfqPdf") {
-    const items = [];
-    for (const p of PRODUCTS) {
-      const n = Number(body.qty?.[p.id]) || 0;
-      if (!Number.isInteger(n) || n < 0 || n > 100000) return res.status(400).json({ ok: false, message: "권수를 확인해 주세요." });
-      if (n > 0) {
-        const pages = Number(body.pages?.[p.id]) || (p.id === "v1" ? 135 : 92);
-        const color = body.color === "bw" ? "흑백" : "컬러";
-        items.push({ name: p.name.replace(/\s*\(.+\)$/, ""), spec: `A4, ${pages}p, ${color}, 무선제본`, qty: n });
-      }
-    }
-    if (!items.length) return res.status(400).json({ ok: false, message: "권수를 적어 주세요." });
-    const vendor = clean(body.vendor, 40);
-    const pdf = await buildRfqPdf({
-      vendor,
-      date: new Date(),
-      project: clean(body.project, 60),
-      items,
-      dueDate: clean(body.dueDate, 30),
-      note: clean(body.note, 200),
-    });
-    return sendPdf(res, pdf, fileSafe(`견적요청서_${vendor || "업체"}.pdf`));
   }
 
   if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal"].includes(body.action)) {

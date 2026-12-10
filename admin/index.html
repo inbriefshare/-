@@ -38,7 +38,6 @@
     <nav class="nav">
       <button data-view="deals" aria-current="page">거래 목록</button>
       <button data-view="quote">견적서 만들기</button>
-      <button data-view="rfq">견적 요청서</button>
     </nav>
     <div class="rail-foot"><span id="me"></span><button id="logout">로그아웃</button></div>
   </aside>
@@ -46,7 +45,7 @@
     <header class="topbar"><h1 id="title">거래 목록</h1></header>
 
     <div class="page" data-page="deals">
-      <div id="db-missing" class="alert alert-info" hidden>DB가 아직 연결되지 않아 거래 목록을 쓸 수 없습니다. 견적서 만들기와 견적 요청서는 바로 쓸 수 있습니다.</div>
+      <div id="db-missing" class="alert alert-info" hidden>DB가 아직 연결되지 않아 거래 목록을 쓸 수 없습니다. 견적서 만들기는 바로 쓸 수 있습니다.</div>
       <div id="deals-wrap">
         <div class="kpis panel" id="kpis"></div>
         <section class="panel">
@@ -117,33 +116,6 @@
       </form>
     </div>
 
-    <div class="page" data-page="rfq" hidden>
-      <form id="rfq-form" class="split">
-        <section class="panel">
-          <div class="panel-head"><h2>견적 요청서</h2><span class="hint">비교견적이 필요할 때, 다른 업체에 사양과 수량만 보내 그 업체가 직접 견적을 내도록 요청하는 문서입니다. 가격은 비워서 나갑니다.</span></div>
-          <div class="panel-body grid">
-            <div class="grid two">
-              <div class="field"><label for="r-vendor">받는 업체</label>
-                <select id="r-vendor" class="select"><option>KPC 프린팅</option><option>트래블고고</option></select></div>
-              <div class="field"><label for="r-project">건명</label><input id="r-project" class="input" placeholder="예: ○○복지관 안전워크북 인쇄"></div>
-            </div>
-            <div class="grid three" id="r-qty"></div>
-            <div class="grid three">
-              <div class="field"><label for="r-color">인쇄</label><select id="r-color" class="select"><option value="color">컬러</option><option value="bw">흑백</option></select></div>
-              <div class="field"><label for="r-due">납기</label><input id="r-due" class="input" placeholder="예: 12월 24일"></div>
-              <div class="field"><label for="r-note">기타</label><input id="r-note" class="input"></div>
-            </div>
-          </div>
-        </section>
-        <aside class="panel">
-          <div class="panel-body grid">
-            <div id="r-err" class="alert alert-err" hidden></div>
-            <button class="btn btn-primary btn-block">견적 요청서 PDF 내려받기</button>
-            <p class="hint" style="margin:0">업체가 회신한 견적서는 거래 목록에서 해당 거래에 첨부해 두면 됩니다.</p>
-          </div>
-        </aside>
-      </form>
-    </div>
   </div>
 </div>
 <!-- 오른쪽 상세 창 -->
