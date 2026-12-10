@@ -463,6 +463,10 @@ function openDeal(d, focusDocs) {
     wireOrgSuggest();
     $("#f-org").focus();
   }
+  const memo = $("#f-memo");
+  const grow = () => { memo.style.height = "auto"; memo.style.height = `${Math.max(200, memo.scrollHeight + 2)}px`; };
+  memo.addEventListener("input", grow);
+  grow();
   $("#deal-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const body = d ? { action: "updateDeal", id: d.id, org: true, ...formValues() } : { action: "createDeal", org: $("#f-org").value, ...formValues() };
