@@ -60,8 +60,9 @@ const PURPLE_FILL = "#E4DFEC"; // 엑셀 테마 색(강조4, 밝게 80%)
 const HAIR = "#9AA0A6";
 const ROW = 16.5; // 엑셀 기본 행 높이
 
-export async function buildQuotePdf({ quoteNo, date, customer, quote, stampPng }) {
-  const doc = new PDFDocument({ size: "A4", margin: 0, info: { Title: `견적서 ${quoteNo}`, Author: SUPPLIER.brand } });
+export async function buildQuotePdf({ quoteNo, date, customer, quote, stampPng, supplier }) {
+  const S = { ...SUPPLIER, ...(supplier || {}) };
+  const doc = new PDFDocument({ size: "A4", margin: 0, info: { Title: `견적서 ${quoteNo}`, Author: S.brand } });
   doc.registerFont("R", FONT_LIGHT);
   doc.registerFont("B", FONT_BOLD);
   const chunks = [];
@@ -131,14 +132,14 @@ export async function buildQuotePdf({ quoteNo, date, customer, quote, stampPng }
   hline(sx1, END, T[3]);
   const twoRows = rh(3) + rh(4);
   cell("상호", left("G"), right("G"), T[3], twoRows, { font: "B", align: "center" });
-  cell(SUPPLIER.company, left("H"), right("H"), T[3] + 1, rh(3), { pad: 3 });
-  cell(`(${SUPPLIER.brand})`, left("H"), right("H"), T[4] - 1, rh(4), { pad: 3 });
+  cell(S.company, left("H"), right("H"), T[3] + 1, rh(3), { pad: 3 });
+  cell(`(${S.brand})`, left("H"), right("H"), T[4] - 1, rh(4), { pad: 3 });
   cell("대표자", left("I"), right("I"), T[3], twoRows, { font: "B", align: "center" });
-  cell(SUPPLIER.ceo, left("J"), right("J"), T[3], twoRows, { align: "center" });
+  cell(S.ceo, left("J"), right("J"), T[3], twoRows, { align: "center" });
   if (stampPng) {
     try {
       const s = 34;
-      const nameRight = (left("J") + right("J") + width("R", SUPPLIER.ceo, 9)) / 2;
+      const nameRight = (left("J") + right("J") + width("R", S.ceo, 9)) / 2;
       doc.image(stampPng, nameRight - 8, T[3] + twoRows / 2 - s / 2, { width: s, height: s });
     } catch (e) {
       console.error("stamp image failed", e.message);
@@ -146,15 +147,15 @@ export async function buildQuotePdf({ quoteNo, date, customer, quote, stampPng }
   }
   hline(sx1, END, T[5]);
   cell("등록번호", left("G"), right("G"), T[5], rh(5), { font: "B" });
-  cell(SUPPLIER.regNo, left("H"), END, T[5], rh(5), { pad: 3 });
+  cell(S.regNo, left("H"), END, T[5], rh(5), { pad: 3 });
   hline(sx1, END, T[6]);
   cell("주소", left("G"), right("G"), T[6], rh(6), { font: "B" });
-  cell(SUPPLIER.address, left("H"), END, T[6], rh(6), { pad: 3 });
+  cell(S.address, left("H"), END, T[6], rh(6), { pad: 3 });
   hline(sx1, END, T[7]);
   cell("전화번호", left("G"), right("G"), T[7], rh(7), { font: "B" });
-  cell(SUPPLIER.tel, left("H"), right("H"), T[7], rh(7), { pad: 3 });
+  cell(S.tel, left("H"), right("H"), T[7], rh(7), { pad: 3 });
   cell("팩스", left("I"), right("I"), T[7], rh(7), { font: "B" });
-  cell(SUPPLIER.fax, left("J"), right("J"), T[7], rh(7), { pad: 3 });
+  cell(S.fax, left("J"), right("J"), T[7], rh(7), { pad: 3 });
   hline(sx1, END, T[8], "thin");
 
   // ── 품목 표 머리
@@ -202,11 +203,11 @@ export async function buildQuotePdf({ quoteNo, date, customer, quote, stampPng }
   hline(L, END, payTop);
   cell("입금액", left("B"), right("C"), payTop, ROW, { font: "B", align: "center" });
   cell(won(quote.total), left("D"), right("E"), payTop, ROW, { font: "B", align: "center" });
-  cell(`거래은행 ${SUPPLIER.bank.replace(/은행$/, "")}`, left("F"), right("G"), payTop, ROW, { font: "B", align: "center" });
+  cell(`거래은행 ${S.bank.replace(/은행$/, "")}`, left("F"), right("G"), payTop, ROW, { font: "B", align: "center" });
   cell("계좌번호", left("H"), right("H"), payTop, ROW, { font: "B", align: "center" });
-  cell(SUPPLIER.account, left("I"), right("J"), payTop, ROW, { font: "B", align: "center" });
+  cell(S.account, left("I"), right("J"), payTop, ROW, { font: "B", align: "center" });
   cell("예금주", left("G"), right("G"), payTop + ROW, ROW, { font: "B", align: "center" });
-  cell(SUPPLIER.holder, left("H"), right("J"), payTop + ROW, ROW, { font: "B", align: "center" });
+  cell(S.holder, left("H"), right("J"), payTop + ROW, ROW, { font: "B", align: "center" });
   hline(L, END, payTop + ROW * 2, "thin");
 
   // ── 표 아래 안내 (엑셀에는 없는 줄: 유효기간·부가세·문의)
@@ -214,7 +215,7 @@ export async function buildQuotePdf({ quoteNo, date, customer, quote, stampPng }
   let ny = payTop + ROW * 2 + 12;
   for (const line of [
     `· 견적 유효기간: ${validUntil}까지     · 도서(면세) 상품으로 부가세가 없습니다.`,
-    `· 문의: ${SUPPLIER.mobile} · ${SUPPLIER.email}`,
+    `· 문의: ${S.mobile} · ${S.email}`,
   ]) {
     cell(line, L, END, ny, 12, { size: 7.5, color: GRAY, pad: 0 });
     ny += 12;
@@ -268,6 +269,86 @@ export async function buildCompareTablePdf({ date, project, ours, others }) {
   row(["합계", ...cols.map((c) => `${won(c.q.total)}원`)], { bold: true, fill: "#F1F4F8" });
   row(["우리 견적과 차이", ...cols.map((c, i) => (i === 0 ? "-" : `${c.q.total - ours.total >= 0 ? "+" : ""}${won(c.q.total - ours.total)}원`))]);
   doc.font("R").fontSize(8).fillColor(GRAY).text("비교 기준가는 직접 입력한 값입니다. 이 표는 사내 가격 검토용이며 견적서가 아닙니다.", L, y + 14);
+  doc.end();
+  await done;
+  return Buffer.concat(chunks);
+}
+
+// 간단 양식 견적서 (업체 설정의 layout = "simple"). 업체가 직접 등록한 사업자 정보로 그린다.
+// 엑셀 양식처럼: 사업명·상호명·사업자번호 → 견적가(일금 ○○원정) → 구분/수량/단위/단가/합계 표 → 배송비·부가세·총계
+export async function buildSimpleQuotePdf({ company, date, customer, quote, quoteNo }) {
+  const doc = new PDFDocument({ size: "A4", margin: 0, info: { Title: `견적서 ${quoteNo || ""}`, Author: company.name } });
+  doc.registerFont("R", FONT_LIGHT);
+  doc.registerFont("B", FONT_BOLD);
+  const chunks = [];
+  doc.on("data", (c) => chunks.push(c));
+  const done = new Promise((res) => doc.on("end", res));
+  const L = 56, W = 595.28 - 112, R = L + W;
+  const t = (str, x, y, o = {}) => doc.font(o.font || "R").fontSize(o.size || 9.5).fillColor(o.color || BLACK).text(String(str ?? ""), x, y, { width: o.width, align: o.align || "left", lineBreak: false });
+  const line = (y, strong) => doc.lineWidth(strong ? 1 : 0.5).moveTo(L, y).lineTo(R, y).stroke(strong ? BLACK : "#9AA0A6");
+
+  t("견   적   서", L, 60, { font: "B", size: 22, width: W, align: "center" });
+  line(96, true);
+  const ymd = seoulDate(date).replace(/(\d+)년 (\d+)월 (\d+)일/, (_, y, m, d) => `${y}.${m.padStart(2, "0")}.${d.padStart(2, "0")}`);
+  t(`· 사업명 : ${customer.org}${customer.name ? ` (${customer.name} 담당자님)` : ""}`, L, 112, { width: W - 140 });
+  t(`날짜  ${ymd}`, R - 140, 112, { width: 140, align: "right" });
+  t(`· 상호명 : ${company.name}${company.address ? ` ( ${company.address} )` : ""}`, L, 132, { width: W });
+  t(`· 사업자번호 : ${company.reg_no || ""}      대표 : ${company.ceo || ""} (인)`, L, 152, { width: W });
+  if (company.tel) t(`· 연락처 : ${company.tel}${company.fax ? `   팩스 ${company.fax}` : ""}`, L, 172, { width: W });
+
+  // 견적가
+  const top = 200;
+  doc.rect(L, top, W, 34).fill("#F1F4F8");
+  t("견적가", L + 12, top + 11, { font: "B", size: 11 });
+  t(`일금 ${koreanAmount(quote.total)} 원정`, L + 80, top + 11, { font: "B", size: 11, width: W - 230 });
+  t(`(₩${won(quote.total)})`, R - 150, top + 11, { font: "B", size: 11, width: 138, align: "right" });
+  t("( 단위 : 원 )", R - 100, top + 40, { size: 8, color: GRAY, width: 100, align: "right" });
+
+  // 표
+  const C = [
+    ["구분", 190, "left"],
+    ["수량", 60, "right"],
+    ["단위", 70, "right"],
+    ["단가", 70, "right"],
+    ["합계", W - 390, "right"],
+  ];
+  let y = top + 56;
+  doc.rect(L, y, W, 22).fill("#DAEEF3");
+  line(y, true);
+  let x = L;
+  for (const [h, w] of C) {
+    t(h, x + 6, y + 6, { font: "B", width: w - 12, align: "center" });
+    x += w;
+  }
+  y += 22;
+  const row = (cells, o = {}) => {
+    if (o.fill) doc.rect(L, y, W, 22).fill(o.fill);
+    let xx = L;
+    cells.forEach((c, i) => {
+      t(c, xx + 6, y + 6, { width: C[i][1] - 12, align: C[i][2], font: o.bold ? "B" : "R" });
+      xx += C[i][1];
+    });
+    y += 22;
+    line(y);
+  };
+  const pages = company.rules?.pages || {};
+  for (const l of quote.lines) {
+    const short = l.name.replace(/\s*\(.+\)$/, "").replace("사례와 활동으로 알아보는 ", "").replace(/(\d)권$/, " 워크북 $1");
+    row([short, pages[l.id] ? `${pages[l.id]}p` : "", `${won(l.qty)}권`, won(l.unitPrice), won(l.amount)]);
+  }
+  if (quote.discount) row([`할인 (${quote.discountRate}%)`, "", "", "", `-${won(quote.discount)}`]);
+  if (quote.shipping) row(["배송비", "", quote.shipPerBox ? `${won(Math.round(quote.shipping / quote.shipPerBox))}박스` : "", quote.shipPerBox ? won(quote.shipPerBox) : "", won(quote.shipping)]);
+  else row(["배송비", "", "", "", "무료"]);
+  for (let i = 0; i < Math.max(0, 8 - quote.lines.length); i++) row(["", "", "", "", ""]);
+  row(["소계", "", "", "", won(quote.supply)], { fill: "#F8FAFC" });
+  if (quote.vatRate) row([`부가세(${quote.vatRate}%)`, "", "", "", won(quote.vat)]);
+  if (quote.roundAdj) row(["단수 절사", "", "", "", `-${won(quote.roundAdj)}`]);
+  row(["총계", "", "", "", won(quote.total)], { bold: true, fill: "#DAEEF3" });
+  line(y, true);
+
+  y += 16;
+  if (company.bank && company.account) t(`· 입금 계좌 : ${company.bank} ${company.account}${company.holder ? ` (예금주 ${company.holder})` : ""}`, L, y, { width: W, size: 9 });
+  if (quoteNo) t(`No. ${quoteNo}`, L, y + 18, { size: 8, color: GRAY });
   doc.end();
   await done;
   return Buffer.concat(chunks);

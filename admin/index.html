@@ -38,6 +38,7 @@
     <nav class="nav">
       <button data-view="deals" aria-current="page">거래 목록</button>
       <button data-view="quote">견적서 만들기</button>
+      <button data-view="companies">업체 설정</button>
     </nav>
     <div class="rail-foot"><span id="me"></span><button id="logout">로그아웃</button></div>
   </aside>
@@ -79,6 +80,7 @@
         <section class="panel">
           <div class="panel-head"><h2>견적 내용</h2><span class="hint">정가가 기본값이고, 바꾸고 싶은 칸만 고치면 됩니다.</span></div>
           <div class="panel-body grid">
+            <div class="field" id="q-company-wrap" hidden><label>청구 업체</label><div class="seg" id="q-company"></div></div>
             <div class="grid two">
               <div class="field"><label for="q-org">기관명</label><input id="q-org" class="input" required></div>
               <div class="field"><label for="q-name">담당자</label><input id="q-name" class="input"></div>
@@ -100,7 +102,7 @@
             <dl class="facts" id="q-facts"></dl>
             <div id="q-err" class="alert alert-err" hidden></div>
             <button class="btn btn-primary btn-block" id="q-download">견적서 PDF 내려받기</button>
-            <p class="hint" style="margin:0">도서는 면세라 부가세가 붙지 않습니다. 할인은 도서 금액에만 적용됩니다.</p>
+            <p class="hint" style="margin:0" id="q-tax-hint">할인은 도서 금액에만 적용됩니다.</p>
           </div>
         </aside>
       </form>
@@ -116,6 +118,11 @@
       </form>
     </div>
 
+    <div class="page" data-page="companies" hidden>
+      <div class="alert alert-info" style="margin-bottom:16px">거래마다 실제로 판매·청구하는 업체를 고르면 그 업체 양식과 가격으로 견적서가 나옵니다. 사업자 정보는 여기서 직접 등록해 주세요.</div>
+      <div class="grid" id="company-list"></div>
+      <div style="margin-top:16px"><button type="button" class="btn" id="add-company">+ 업체 추가</button></div>
+    </div>
   </div>
 </div>
 <!-- 오른쪽 상세 창 -->

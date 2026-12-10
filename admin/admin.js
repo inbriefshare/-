@@ -1,6 +1,8 @@
 const $ = (s) => document.querySelector(s);
 const won = (n) => Number(n || 0).toLocaleString("ko-KR");
 let PRODUCTS = [];
+let COMPANIES = [];
+let Q_COMPANY = 0;
 
 async function api(body) {
   const r = await fetch("/api/admin", {
@@ -77,6 +79,7 @@ function quoteInput() {
     discountRate: Number($("#q-discount").value) || 0,
     shipping: $("#q-ship").value === "" ? "" : Number($("#q-ship").value),
     quoteNo: $("#q-no").value,
+    companyId: Q_COMPANY,
   };
 }
 let timer;
@@ -100,12 +103,15 @@ function refreshQuote() {
       const l = q.lines.find((x) => x.id === p.id);
       $(`#q-amt-${p.id}`).textContent = l ? won(l.amount) : "";
     }
+    $("#q-tax-hint").textContent = q.vatRate ? `부가세 ${q.vatRate}%가 붙는 업체입니다. 할인은 도서 금액에만 적용됩니다.` : "도서는 면세라 부가세가 붙지 않습니다. 할인은 도서 금액에만 적용됩니다.";
     $("#q-ship-hint").textContent = `규칙대로면 ${q.suggestedShipping ? won(q.suggestedShipping) + "원 (" + q.boxes + "박스)" : "무료"}`;
     facts.innerHTML = [
       ["총 권수", `${won(q.totalQty)}권`],
       ["도서 금액", `${won(q.itemsTotal)}원`],
       q.discount ? [`할인 ${q.discountRate}%`, `-${won(q.discount)}원`] : null,
       ["택배비", q.shipping ? `${won(q.shipping)}원` : "무료"],
+      q.vat ? [`부가세 ${q.vatRate}%`, `${won(q.vat)}원`] : null,
+      q.roundAdj ? ["단수 절사", `-${won(q.roundAdj)}원`] : null,
     ]
       .filter(Boolean)
       .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`)
@@ -116,6 +122,95 @@ $("#quote-form").addEventListener("input", refreshQuote);
 $("#quote-form").addEventListener("submit", (e) => {
   e.preventDefault();
   download({ action: "quotePdf", ...quoteInput() }, $("#q-err"), $("#q-download"));
+});
+
+// ── 청구 업체 선택
+function companyPrice(c, p) {
+  return c?.rules?.prices?.[p.id] ?? p.price;
+}
+function renderCompanyPicker() {
+  $("#q-company-wrap").hidden = COMPANIES.length < 2;
+  $("#q-company").innerHTML = COMPANIES.map(
+    (c) => `<button type="button" data-id="${c.id}" aria-pressed="${c.id === Q_COMPANY}">${esc(c.code)} · ${esc(c.name)}</button>`,
+  ).join("");
+}
+$("#q-company").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  Q_COMPANY = Number(b.dataset.id);
+  const c = COMPANIES.find((x) => x.id === Q_COMPANY);
+  for (const p of PRODUCTS) $(`#q-price-${p.id}`).value = companyPrice(c, p);
+  renderCompanyPicker();
+  refreshQuote();
+});
+async function loadCompanies() {
+  const r = await api({ action: "companies" });
+  const j = await r.json().catch(() => ({}));
+  COMPANIES = j.companies || [];
+  if (!Q_COMPANY && COMPANIES[0]) Q_COMPANY = COMPANIES[0].id;
+  renderCompanyPicker();
+  renderCompanies();
+}
+
+// ── 업체 설정
+const CF = [
+  ["code", "구분 기호 (A, B, C…)"],
+  ["name", "상호"],
+  ["reg_no", "사업자번호"],
+  ["ceo", "대표자"],
+  ["address", "주소"],
+  ["tel", "전화"],
+  ["fax", "팩스"],
+  ["bank", "은행"],
+  ["account", "계좌번호"],
+  ["holder", "예금주"],
+];
+function companyCard(c) {
+  const r = c.rules || {};
+  const i = c.id || "new";
+  const f = (k, label) => `<div class="field"><label for="c${i}-${k}">${label}</label><input id="c${i}-${k}" class="input" value="${esc(c[k])}"></div>`;
+  const n = (k, label, ph) => `<div class="field"><label for="c${i}-r-${k}">${label}</label><input id="c${i}-r-${k}" class="input num" type="number" min="0" value="${esc(r[k] ?? "")}" placeholder="${ph}"></div>`;
+  return `<form class="panel" data-company="${i}">
+    <div class="panel-head"><h2>${esc(c.code || "새 업체")} · ${esc(c.name || "")}</h2>
+      <select class="select" id="c${i}-layout" style="width:auto"><option value="standard" ${c.layout === "standard" ? "selected" : ""}>기본 양식(인브리프)</option><option value="simple" ${c.layout !== "standard" ? "selected" : ""}>간단 양식</option></select></div>
+    <div class="panel-body grid">
+      <div class="grid three">${CF.map(([k, l]) => f(k, l)).join("")}</div>
+      <p class="section-title" style="margin:8px 0 0">기본 단가·규칙</p>
+      <div class="grid three">${PRODUCTS.map(
+        (p) => `<div class="field"><label for="c${i}-price-${p.id}">${shortName(p).replace("안전사고예방 ", "")} 단가</label><input id="c${i}-price-${p.id}" class="input num" type="number" min="0" value="${esc(r.prices?.[p.id] ?? "")}" placeholder="${p.price}"></div>`,
+      ).join("")}</div>
+      <div class="grid three">${PRODUCTS.map(
+        (p) => `<div class="field"><label for="c${i}-pages-${p.id}">${shortName(p).replace("안전사고예방 ", "")} 페이지</label><input id="c${i}-pages-${p.id}" class="input num" type="number" min="0" value="${esc(r.pages?.[p.id] ?? "")}"></div>`,
+      ).join("")}</div>
+      <div class="grid three">${n("shipPerBox", "박스당 택배비", "7000")}${n("freeShipMinQty", "이 권수부터 택배 무료 (0=없음)", "201")}${n("vatRate", "부가세(%)", "0")}</div>
+      <div class="grid three">${n("roundDownTo", "총액 절사 단위(원)", "0")}</div>
+      <div class="alert alert-err" hidden></div>
+      <div><button class="btn btn-primary">저장</button></div>
+    </div></form>`;
+}
+function renderCompanies() {
+  $("#company-list").innerHTML = COMPANIES.map(companyCard).join("");
+}
+$("#add-company").addEventListener("click", () => {
+  if (document.querySelector('[data-company="new"]')) return;
+  $("#company-list").insertAdjacentHTML("beforeend", companyCard({ code: String.fromCharCode(65 + COMPANIES.length), layout: "simple", rules: {} }));
+});
+$("#company-list").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const i = form.dataset.company;
+  const g = (k) => $(`#c${i}-${k}`).value;
+  const company = Object.fromEntries(CF.map(([k]) => [k, g(k)]));
+  company.layout = g("layout");
+  company.rules = {
+    prices: Object.fromEntries(PRODUCTS.map((p) => [p.id, g(`price-${p.id}`)])),
+    pages: Object.fromEntries(PRODUCTS.map((p) => [p.id, g(`pages-${p.id}`)])),
+  };
+  for (const k of ["shipPerBox", "freeShipMinQty", "vatRate", "roundDownTo"]) company.rules[k] = g(`r-${k}`);
+  const r = await api({ action: "saveCompany", id: i === "new" ? 0 : Number(i), company });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return showErr(form.querySelector(".alert"), j.message || "저장하지 못했습니다.");
+  await loadCompanies();
 });
 
 // ── 가격 비교표 (내부 검토용)
@@ -231,7 +326,7 @@ function renderDeals() {
     .map(
       (d) => `<tr data-id="${d.id}">
       <td>${ymd(d.created_at)}</td>
-      <td><span class="org-name">${esc(d.org_name)}</span>${d.source === "chatbot" ? '<span class="src">챗봇</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}</td>
+      <td><span class="org-name">${esc(d.org_name)}</span>${d.source === "chatbot" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}</td>
       <td>${esc(d.contact_name)}</td>
       <td class="num">${qtyText(d)}</td>
       <td class="num">${won(d.total)}</td>
@@ -305,6 +400,7 @@ function dealForm(d) {
   const p = (id) => (d?.prices?.[id] ?? "");
   return `
   <form id="deal-form" class="grid">
+    ${COMPANIES.length > 1 ? `<div class="field"><label for="f-company">청구 업체</label><select id="f-company" class="select">${COMPANIES.map((c) => `<option value="${c.id}" ${(d?.company_id || COMPANIES[0].id) === c.id ? "selected" : ""}>${esc(c.code)} · ${esc(c.name)}</option>`).join("")}</select></div>` : ""}
     ${d ? "" : `<div class="field suggest"><label for="f-org">기관명</label><input id="f-org" class="input" required autocomplete="off" placeholder="이름을 치면 예전 기관이 나옵니다"><ul id="org-suggest" hidden></ul></div>`}
     <div class="grid two">
       <div class="field"><label for="f-contact">담당자</label><input id="f-contact" class="input" value="${v(d?.contact_name)}"></div>
@@ -358,6 +454,7 @@ function formValues() {
     address: $("#f-addr").value,
     invoiceEmail: $("#f-inv").value,
     memo: $("#f-memo").value,
+    companyId: $("#f-company") ? Number($("#f-company").value) : 0,
   };
 }
 
@@ -512,7 +609,10 @@ const noteHtml = (n) => `<div class="note"><div class="meta"><span>${esc(n.autho
   $("#app").hidden = false;
   renderCmp();
   refreshQuote();
-  if (j.db) loadDeals();
+  if (j.db) {
+    loadDeals();
+    loadCompanies();
+  }
   else {
     $("#db-missing").hidden = false;
     $("#deals-wrap").hidden = true;

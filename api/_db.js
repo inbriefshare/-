@@ -58,12 +58,41 @@ create table if not exists deals (
   updated_at timestamptz not null default now()
 );
 create index if not exists deals_org on deals(org_id);
+create table if not exists companies (
+  id serial primary key,
+  code text not null unique,
+  name text not null,
+  brand text not null default '',
+  reg_no text not null default '',
+  ceo text not null default '',
+  address text not null default '',
+  tel text not null default '',
+  fax text not null default '',
+  bank text not null default '',
+  account text not null default '',
+  holder text not null default '',
+  layout text not null default 'simple',
+  rules jsonb not null default '{}',
+  sort int not null default 0,
+  updated_at timestamptz not null default now()
+);
+alter table deals add column if not exists company_id int references companies(id);
 create index if not exists deals_created on deals(created_at desc);
 `;
 
+// 기본 업체(A): 지금 견적서에 쓰는 인브리프 커뮤니케이션 정보로 처음 한 번 채운다
+async function seed(p) {
+  const { SUPPLIER } = await import("./_business.js");
+  await p.query(
+    `insert into companies (code, name, brand, reg_no, ceo, address, tel, fax, bank, account, holder, layout, sort)
+     values ('A', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'standard', 0) on conflict (code) do nothing`,
+    [SUPPLIER.company, SUPPLIER.brand, SUPPLIER.regNo, SUPPLIER.ceo, SUPPLIER.address, SUPPLIER.tel, SUPPLIER.fax, SUPPLIER.bank, SUPPLIER.account, SUPPLIER.holder],
+  );
+}
+
 export async function q(text, params) {
   const p = getPool();
-  if (!ready) ready = p.query(SCHEMA).catch((e) => ((ready = null), Promise.reject(e)));
+  if (!ready) ready = p.query(SCHEMA).then(() => seed(p)).catch((e) => ((ready = null), Promise.reject(e)));
   await ready;
   return p.query(text, params);
 }
