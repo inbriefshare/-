@@ -200,3 +200,18 @@ button,input,select,textarea{font:inherit;color:inherit}
 .deals td.contact{max-width:110px}
 .deals th.num,.deals td.num{padding:0 6px}
 .table td.todo{max-width:200px}
+/* 3순위: 확정 금액·분할 입금·계산서 나눠 발행·견적 이력 */
+.amt-fixed small{display:block;font-size:.625rem;color:var(--accent,#285cc2);line-height:1}
+.pay.part{border:1px solid #f0c36d;background:#fff8e6;color:#8a5a00;border-radius:6px;padding:2px 4px;font-size:.6875rem;line-height:1.15;cursor:pointer;white-space:nowrap}
+.pay.part small{display:block;color:#a07a2a;font-size:.625rem}
+.inv.split{font-variant-numeric:tabular-nums}
+.src.type{background:#eef3ff;color:#285cc2}
+.money-list{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:4px}
+.money-list li{display:flex;gap:10px;align-items:center;font-size:.8125rem;padding:6px 8px;border:1px solid var(--line,#e6e8ee);border-radius:8px}
+.money-list li b{font-variant-numeric:tabular-nums}
+.money-list li .link{margin-left:auto}
+.money-list li.other{background:#fafbfc}
+.money-add{display:flex;gap:6px}
+.money-add .input{min-width:0}
+.money-add input[type=date]{flex:0 0 140px}
+.money-add .btn{flex:none}

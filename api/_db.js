@@ -113,6 +113,34 @@ alter table deals add column if not exists todo text not null default '';
 alter table deals add column if not exists todo_due text not null default '';
 alter table deals add column if not exists invoice_date text not null default '';
 create index if not exists quote_log_created on quote_log(created_at desc);
+-- 3순위: 확정 금액(계약 금액, 비면 견적 금액), 거래 유형, 중복 거래 합치기(지우지 않고 대표 거래 아래로 숨김)
+alter table deals add column if not exists contract_amount int;
+alter table deals add column if not exists deal_type text not null default '';
+alter table deals add column if not exists merged_into int references deals(id) on delete set null;
+create table if not exists payments (
+  id serial primary key,
+  deal_id int not null references deals(id) on delete cascade,
+  amount int not null,
+  paid_on text not null default '',
+  memo text not null default '',
+  created_by text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists payments_deal on payments(deal_id);
+create table if not exists invoices (
+  id serial primary key,
+  deal_id int not null references deals(id) on delete cascade,
+  amount int not null default 0,
+  plan_date text not null default '',
+  issued_at timestamptz,
+  issued_by text,
+  created_by text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists invoices_deal on invoices(deal_id);
+-- 예전 '입금된 금액' 칸 값은 입금 내역 한 줄로 옮긴다 (값은 그대로 두고, 내역이 하나도 없을 때만)
+insert into payments (deal_id, amount, memo, created_by)
+  select id, paid_amount, '예전 입금 금액 칸', '' from deals d where paid_amount > 0 and not exists (select 1 from payments p where p.deal_id = d.id);
 -- 청구 업체는 인브리프(A)만 쓴다 (이용헌, 2026-12-10). 예전에 넣었던 B·C를 지우고 그 업체로 잡힌 거래는 기본(A)으로 돌린다.
 update deals set company_id = null where company_id in (select id from companies where code in ('B','C') and name in ('KPC 프린팅','트래블고고'));
 delete from companies where code in ('B','C') and name in ('KPC 프린팅','트래블고고');

@@ -13,7 +13,10 @@ export const STEPS = ["quote", "confirm", "print", "ship", "paid", "doc_statemen
 const DEAL_SQL = `select d.*, c.code as company_code, c.name as company_name, o.name as org_name, o.address as org_address, o.invoice_email as org_invoice_email,
   (select count(*) from org_notes n where n.org_id = o.id)::int as note_count,
   (select count(*) from deal_files f where f.deal_id = d.id)::int as file_count,
-  exists(select 1 from deal_files f where f.deal_id = d.id and f.name ~ '고유번호|사업자') as has_regno_file
+  exists(select 1 from deal_files f where f.deal_id = d.id and f.name ~ '고유번호|사업자') as has_regno_file,
+  coalesce((select json_agg(x order by x.paid_on, x.id) from (select id, amount, paid_on, memo, created_by from payments where deal_id = d.id) x), '[]') as payments,
+  coalesce((select json_agg(x order by x.plan_date, x.id) from (select id, amount, plan_date, issued_at, issued_by from invoices where deal_id = d.id) x), '[]') as invoices,
+  coalesce((select json_agg(x order by x.created_at desc) from (select id, created_at, source, quote_no, qty, total, memo from deals m where m.merged_into = d.id) x), '[]') as merged
   from deals d join orgs o on o.id = d.org_id left join companies c on c.id = d.company_id`;
 
 // 청구 업체: id로 찾고, 없거나 DB가 없으면 기본 업체(A, 인브리프)
@@ -63,6 +66,8 @@ async function dealFields(body, user) {
     todo_due: ymdOnly(body.todoDue),
     invoice_date: ymdOnly(body.invoiceDate),
     production: Boolean(body.production),
+    contract_amount: body.contractAmount === "" || body.contractAmount === null || body.contractAmount === undefined || !(Number(body.contractAmount) >= 0) ? null : Math.floor(Number(body.contractAmount)),
+    deal_type: ["pre", "post", "split"].includes(body.dealType) ? body.dealType : "",
     created_by: user.name,
   };
 }
@@ -151,7 +156,7 @@ export default async function handler(req, res) {
       try {
         if (!dealId) {
           const r = await q(
-            `select d.id from deals d join orgs o on o.id = d.org_id where o.name = $1 and d.ignored_at is null and not (d.steps ? 'done') order by d.created_at desc limit 1`,
+            `select d.id from deals d join orgs o on o.id = d.org_id where o.name = $1 and d.ignored_at is null and d.merged_into is null and not (d.steps ? 'done') order by d.created_at desc limit 1`,
             [customer.org.replace(/\s+/g, " ").trim()],
           );
           dealId = r.rows[0]?.id || 0;
@@ -172,7 +177,7 @@ export default async function handler(req, res) {
     return sendPdf(res, pdf, fileSafe(`견적서_${company.name || "인브리프"}_${customer.org}_${quoteNo}.pdf`));
   }
 
-  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore", "star", "ball", "quoteLog", "quoteLogPdf"].includes(body.action)) {
+  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore", "star", "ball", "quoteLog", "quoteLogPdf", "addPayment", "deletePayment", "addInvoice", "issueInvoice", "deleteInvoice", "merge", "unmerge"].includes(body.action)) {
     if (!dbConfigured()) return res.status(503).json({ ok: false, message: "DB가 아직 연결되지 않았습니다." });
     try {
       return await dataAction(body, user, res);
@@ -233,6 +238,57 @@ async function tidy() {
   }
 }
 
+// 자동 체크 (이미 체크된 칸은 건드리지 않고, 사람이 푼 체크를 다시 채우지도 않도록 바뀐 순간에만 부른다)
+// - 입금 합계 ≥ 확정 금액(없으면 견적 금액) → 입금
+// - 나눠 발행한 계산서가 모두 발행 → 계산서·거래명세표
+// - 발송·계산서·입금이 모두 끝나면 → 완료
+async function autoSteps(id) {
+  const r = await q(
+    `select d.steps, coalesce(d.contract_amount, d.total) as amt, d.paid_amount,
+       (select count(*) from invoices i where i.deal_id = d.id)::int as inv_n,
+       (select count(*) from invoices i where i.deal_id = d.id and i.issued_at is not null)::int as inv_done
+     from deals d where d.id = $1`,
+    [id],
+  );
+  const d = r.rows[0];
+  if (!d) return;
+  const s = d.steps || {}, add = {}, mark = { at: new Date().toISOString(), by: "자동" };
+  if (!s.paid && d.amt > 0 && d.paid_amount >= d.amt) add.paid = mark;
+  if (!s.doc_invoice && d.inv_n > 0 && d.inv_done === d.inv_n) {
+    add.doc_invoice = mark;
+    if (!s.doc_statement) add.doc_statement = mark;
+  }
+  const has = (k) => s[k] || add[k];
+  if (!s.done && has("ship") && has("doc_invoice") && has("paid")) add.done = mark;
+  if (Object.keys(add).length) await q(`update deals set steps = steps || $2::jsonb, updated_at = now() where id = $1`, [id, JSON.stringify(add)]);
+}
+// 입금·계산서 내역이 바뀐 뒤: 입금 합계와 다음 계산서 예정일을 맞추고, 자동으로 체크했던 칸이 더는 맞지 않으면 푼다
+async function afterMoney(dealId) {
+  if (!dealId) return null;
+  await q(
+    `update deals d set paid_amount = coalesce((select sum(amount) from payments where deal_id = d.id), 0),
+       invoice_date = coalesce((select min(plan_date) from invoices where deal_id = d.id and issued_at is null and plan_date <> ''), d.invoice_date)
+     where d.id = $1`,
+    [dealId],
+  );
+  await q(
+    `update deals d set steps = steps - 'paid' where d.id = $1 and steps->'paid'->>'by' = '자동' and d.paid_amount < coalesce(d.contract_amount, d.total)`,
+    [dealId],
+  );
+  await q(
+    `update deals d set steps = steps - 'doc_invoice' where d.id = $1 and steps->'doc_invoice'->>'by' = '자동'
+       and exists (select 1 from invoices i where i.deal_id = d.id and i.issued_at is null)`,
+    [dealId],
+  );
+  await q(
+    `update deals set steps = steps - 'done' where id = $1 and steps->'done'->>'by' = '자동' and not (steps ? 'ship' and steps ? 'doc_invoice' and steps ? 'paid')`,
+    [dealId],
+  );
+  await autoSteps(dealId);
+  const d = await q(`${DEAL_SQL} where d.id = $1`, [dealId]);
+  return d.rows[0];
+}
+
 async function dataAction(body, user, res) {
   const id = Number(body.id) || 0;
   switch (body.action) {
@@ -253,7 +309,8 @@ async function dataAction(body, user, res) {
     }
     // 거래별 파일 (통장사본·계약서·받은 서류 등). Postgres에 그대로 저장, 로그인한 사람만 받을 수 있다.
     case "files": {
-      const r = await q(`select id, name, mime, size, uploaded_by, created_at from deal_files where deal_id = $1 order by created_at`, [Number(body.dealId) || 0]);
+      // 합쳐진 거래에 올렸던 파일도 함께 보여 준다
+      const r = await q(`select id, name, mime, size, uploaded_by, created_at from deal_files where deal_id = $1 or deal_id in (select id from deals where merged_into = $1) order by created_at`, [Number(body.dealId) || 0]);
       return res.status(200).json({ ok: true, files: r.rows });
     }
     case "uploadFile": {
@@ -289,15 +346,16 @@ async function dataAction(body, user, res) {
       const f = await dealFields(body, user);
       const org = await upsertOrg(orgName, { address: clean(body.address, 120), invoice_email: clean(body.invoiceEmail, 100) });
       const r = await q(
-        `insert into deals (org_id, source, contact_name, phone, email, qty, prices, color, discount_rate, shipping, total, due_date, memo, created_by, company_id, todo, todo_due, invoice_date)
-         values ($1,'manual',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) returning id`,
-        [org.id, f.contact_name, f.phone, f.email, f.qty, f.prices, f.color, f.discount_rate, f.shipping, f.total, f.due_date, f.memo, f.created_by, f.company_id, f.todo, f.todo_due, f.invoice_date],
+        `insert into deals (org_id, source, contact_name, phone, email, qty, prices, color, discount_rate, shipping, total, due_date, memo, created_by, company_id, todo, todo_due, invoice_date, production, contract_amount, deal_type)
+         values ($1,'manual',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) returning id`,
+        [org.id, f.contact_name, f.phone, f.email, f.qty, f.prices, f.color, f.discount_rate, f.shipping, f.total, f.due_date, f.memo, f.created_by, f.company_id, f.todo, f.todo_due, f.invoice_date, f.production, f.contract_amount, f.deal_type],
       );
       const d = await q(`${DEAL_SQL} where d.id = $1`, [r.rows[0].id]);
       return res.status(200).json({ ok: true, deal: d.rows[0] });
     }
     case "updateDeal": {
       const f = await dealFields(body, user);
+      const old = (await q(`select contract_amount from deals where id = $1`, [id])).rows[0];
       if (body.org) {
         await q(`update orgs set address = $2, invoice_email = $3, updated_at = now() where id = (select org_id from deals where id = $1)`, [
           id,
@@ -305,12 +363,14 @@ async function dataAction(body, user, res) {
           clean(body.invoiceEmail, 100),
         ]);
       }
-      const paid = Math.max(0, Math.floor(Number(body.paidAmount) || 0));
+      // 입금 금액은 '입금 내역'에서만 바뀐다 (여기서는 건드리지 않음)
       await q(
         `update deals set contact_name=$2, phone=$3, email=$4, qty=$5, prices=$6, color=$7, discount_rate=$8, shipping=$9, total=$10,
-         due_date=$11, memo=$12, paid_amount=$13, company_id=$14, todo=$15, todo_due=$16, invoice_date=$17, production=$18, updated_at=now() where id=$1`,
-        [id, f.contact_name, f.phone, f.email, f.qty, f.prices, f.color, f.discount_rate, f.shipping, f.total, f.due_date, f.memo, paid, f.company_id, f.todo, f.todo_due, f.invoice_date, f.production],
+         due_date=$11, memo=$12, company_id=$13, todo=$14, todo_due=$15, invoice_date=$16, production=$17, contract_amount=$18, deal_type=$19, updated_at=now() where id=$1`,
+        [id, f.contact_name, f.phone, f.email, f.qty, f.prices, f.color, f.discount_rate, f.shipping, f.total, f.due_date, f.memo, f.company_id, f.todo, f.todo_due, f.invoice_date, f.production, f.contract_amount, f.deal_type],
       );
+      // 확정 금액을 바꿨을 때만 입금 자동 체크를 다시 본다 (사람이 푼 체크를 저장할 때마다 되살리지 않게)
+      if (old && old.contract_amount !== f.contract_amount) await autoSteps(id);
       const d = await q(`${DEAL_SQL} where d.id = $1`, [id]);
       return res.status(200).json({ ok: true, deal: d.rows[0] });
     }
@@ -322,6 +382,7 @@ async function dataAction(body, user, res) {
         await q(`update deals set steps = jsonb_set(steps, array[$2::text], $3::jsonb), updated_at = now() where id = $1`, [id, step, mark]);
         // 거래명세표는 계산서와 같은 날 함께 보낸다: 계산서를 체크하면 명세표도 (비어 있을 때만) 체크
         if (step === "doc_invoice") await q(`update deals set steps = jsonb_set(steps, '{doc_statement}', $2::jsonb) where id = $1 and not (steps ? 'doc_statement')`, [id, mark]);
+        if (step !== "done") await autoSteps(id);
       } else {
         await q(`update deals set steps = steps - $2::text, updated_at = now() where id = $1`, [id, step]);
       }
@@ -356,6 +417,45 @@ async function dataAction(body, user, res) {
       await q(`update deals set ball = $2, ball_at = case when $2 = '' then null else now() end, updated_at = now() where id = $1`, [id, v]);
       const d = await q(`${DEAL_SQL} where d.id = $1`, [id]);
       return res.status(200).json({ ok: true, deal: d.rows[0] });
+    }
+    // 입금 내역 (분할 입금). 합계가 확정 금액(없으면 견적 금액)에 닿으면 '입금'이 자동 체크된다.
+    case "addPayment": {
+      const dealId = Number(body.dealId) || 0;
+      const amount = Math.floor(Number(body.amount) || 0);
+      if (!amount) return res.status(400).json({ ok: false, message: "금액을 적어 주세요." });
+      await q(`insert into payments (deal_id, amount, paid_on, memo, created_by) values ($1,$2,$3,$4,$5)`, [dealId, amount, ymdOnly(body.paidOn), clean(body.memo, 60), user.name]);
+      return res.status(200).json({ ok: true, deal: await afterMoney(dealId) });
+    }
+    case "deletePayment": {
+      const r = await q(`delete from payments where id = $1 returning deal_id`, [id]);
+      return res.status(200).json({ ok: true, deal: await afterMoney(r.rows[0]?.deal_id) });
+    }
+    // 계산서 나눠 발행. 모두 발행되면 '계산서'(와 거래명세표)가 자동 체크된다.
+    case "addInvoice": {
+      const dealId = Number(body.dealId) || 0;
+      await q(`insert into invoices (deal_id, amount, plan_date, created_by) values ($1,$2,$3,$4)`, [dealId, Math.max(0, Math.floor(Number(body.amount) || 0)), ymdOnly(body.planDate), user.name]);
+      return res.status(200).json({ ok: true, deal: await afterMoney(dealId) });
+    }
+    case "issueInvoice": {
+      const r = await q(`update invoices set issued_at = case when $2 then now() else null end, issued_by = case when $2 then $3 else null end where id = $1 returning deal_id`, [id, Boolean(body.value), user.name]);
+      return res.status(200).json({ ok: true, deal: await afterMoney(r.rows[0]?.deal_id) });
+    }
+    case "deleteInvoice": {
+      const r = await q(`delete from invoices where id = $1 returning deal_id`, [id]);
+      return res.status(200).json({ ok: true, deal: await afterMoney(r.rows[0]?.deal_id) });
+    }
+    // 같은 기관 중복 거래 합치기: 지우지 않고 대표 거래의 '견적 이력'으로 숨긴다. 분리하면 그대로 돌아온다.
+    case "merge": {
+      const into = Number(body.into) || 0;
+      const r = await q(`select id, org_id, merged_into from deals where id = any($1)`, [[id, into]]);
+      const a = r.rows.find((x) => x.id === id), b = r.rows.find((x) => x.id === into);
+      if (!a || !b || id === into || a.org_id !== b.org_id || b.merged_into) return res.status(400).json({ ok: false, message: "같은 기관의 다른 거래끼리만 합칠 수 있습니다." });
+      await q(`update deals set merged_into = $2, updated_at = now() where id = $1 or merged_into = $1`, [id, into]);
+      return res.status(200).json({ ok: true });
+    }
+    case "unmerge": {
+      await q(`update deals set merged_into = null, updated_at = now() where id = $1`, [id]);
+      return res.status(200).json({ ok: true });
     }
     case "deleteDeal": {
       await q(`delete from deals where id = $1`, [id]);

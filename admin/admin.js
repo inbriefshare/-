@@ -280,6 +280,10 @@ function stepState(d, key) {
   return d.steps[key] ? "true" : "false";
 }
 const isDone = (d) => Boolean(d.steps.done);
+// 확정 금액(계약 금액)이 있으면 그것, 없으면 견적 금액
+const amt = (d) => (d.contract_amount ?? d.total) || 0;
+const man = (n) => (n >= 10000 ? `${Math.round(n / 1000) / 10}만` : won(n));
+const TYPES = { pre: "선구매", post: "후불", split: "분할" };
 const unpaid = (d) => !d.steps.done && !d.steps.paid && (d.steps.confirm || d.steps.ship);
 const qtyText = (d) => ["v1", "v2", "v3"].map((k) => d.qty?.[k] || 0).join("·");
 const qtySum = (d) => ["v1", "v2", "v3"].reduce((s, k) => s + (d.qty?.[k] || 0), 0);
@@ -340,7 +344,7 @@ function renderDeals() {
     if (thisWeek(d)) counts.week++;
     if (unpaid(d)) {
       counts.unpaid++;
-      unpaidSum += Math.max(0, d.total - d.paid_amount);
+      unpaidSum += Math.max(0, amt(d) - d.paid_amount);
     }
     if (!d.steps.done && d.steps.confirm && !d.steps.ship) unshipped += ["v1", "v2", "v3"].reduce((s, k) => s + (d.qty?.[k] || 0), 0);
   }
@@ -376,13 +380,14 @@ function dealRow(d, more = 0, open = false) {
   return `<tr data-id="${d.id}" class="${cls}">
       <td class="c">${more < 0 ? "" : `<button type="button" class="row-star" data-star="${d.starred_at ? 0 : 1}" aria-pressed="${Boolean(d.starred_at)}" title="${d.starred_at ? `관심 기관 해제 (${esc(d.starred_by || "")} 표시)` : "관심 기관으로 맨 위에 올리기"}" aria-label="별표">${d.starred_at ? "★" : "☆"}</button>`}</td>
       <td>${ymd(d.created_at)}</td>
-      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${d.production ? `<span class="src prod">제작 · ${d.steps.print ? "인쇄 완료" : "인쇄 전"}</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${d.org_id}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건`}</button>` : ""}</td>
+      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${TYPES[d.deal_type] ? `<span class="src type">${TYPES[d.deal_type]}</span>` : ""}${d.merged?.length ? `<span class="note-badge" title="합친 견적 이력">이력 ${d.merged.length}</span>` : ""}${d.production ? `<span class="src prod">제작 · ${d.steps.print ? "인쇄 완료" : "인쇄 전"}</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${d.org_id}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건`}</button>` : ""}</td>
       <td class="contact">${esc(d.contact_name)}${d.phone ? `<a href="${telHref(d.phone)}" class="tel">${esc(d.phone)}</a>` : ""}</td>
       <td class="num">${qtyText(d)}</td>
-      <td class="num">${won(d.total)}</td>
+      <td class="num">${d.contract_amount != null && d.contract_amount !== d.total ? `<span class="amt-fixed" title="확정 금액 (견적 ${won(d.total)}원)">${won(d.contract_amount)}<small>확정</small></span>` : won(d.total)}</td>
       ${COLS.map(([k, label]) => {
         if (k === "doc_invoice") return `<td class="c">${invoiceCell(d)}</td>`;
         if (k === "docs") return `<td class="c">${docsCell(d)}</td>`;
+        if (k === "paid" && !d.steps.paid && d.paid_amount > 0) return `<td class="c">${payCell(d)}</td>`;
         const st = stepState(d, k);
         const title = d.steps[k] ? `${fullDate(d.steps[k].at)} ${d.steps[k].by}` : label;
         return `<td class="c"><button class="tick" role="checkbox" aria-checked="${st}" data-step="${k}" title="${esc(title)}" aria-label="${label}">${st === "true" ? "✓" : st === "mixed" ? "–" : ""}</button></td>`;
@@ -418,9 +423,20 @@ function ballCell(d) {
 const setBall = (id, value) =>
   optimistic(id, (d) => { d.ball = value; d.ball_at = value ? new Date().toISOString() : null; }, { action: "ball", id, value });
 
-// 계산서 칸: 미정 → '12/11 예정' → 발행 체크 시 '✓ 12/11'
+// 입금 칸(일부만 들어온 경우): '60만 / 210만'. 누르면 거래 창의 입금 내역으로
+function payCell(d) {
+  const n = d.payments?.length || 0;
+  return `<button type="button" class="pay part" data-money="1" title="${esc(`입금 ${n}회 · ${won(d.paid_amount)} / ${won(amt(d))}원. 누르면 입금 내역`)}">${man(d.paid_amount)}<small>/${man(amt(d))}</small></button>`;
+}
+// 계산서 칸: 미정 → '12/11 예정' → 발행 체크 시 '✓ 12/11'. 나눠 발행하면 '1/2 · 12/20'
 function invoiceCell(d) {
   const s = d.steps.doc_invoice;
+  const inv = d.invoices || [];
+  if (inv.length && !s) {
+    const done = inv.filter((i) => i.issued_at).length;
+    const next = inv.find((i) => !i.issued_at && i.plan_date);
+    return `<button type="button" class="inv split ${next ? dueCls(next.plan_date) : ""}" data-money="1" title="계산서 ${inv.length}번에 나눠 발행 중. 누르면 발행 내역">${done}/${inv.length}${next ? ` · ${mdOf(next.plan_date)}` : ""}</button>`;
+  }
   if (s) return `<button type="button" class="inv issued" data-step="doc_invoice" title="${esc(`${fullDate(s.at)} ${s.by} 발행 체크`)}">✓ ${mdOf(kstYmd(new Date(s.at)))}</button>`;
   if (d.invoice_date) return `<button type="button" class="inv ${dueCls(d.invoice_date)}" data-step="doc_invoice" title="발행 예정일. 누르면 발행 체크">${mdOf(d.invoice_date)} 예정</button>`;
   return `<button type="button" class="inv none" data-step="doc_invoice" title="발행 예정일은 거래 창에서 적습니다. 누르면 발행 체크">미정</button>`;
@@ -455,7 +471,8 @@ async function loadDeals(quiet) {
   // 화면을 켜 둔 사이 챗봇으로 새 견적 문의가 들어오면 알려 준다
   const known = new Set(DEALS.map((d) => d.id));
   const added = quiet && DEALS.length ? j.deals.filter((d) => !known.has(d.id)) : [];
-  DEALS = j.deals;
+  // 합쳐진 거래는 대표 거래의 '견적 이력'으로만 보인다
+  DEALS = j.deals.filter((d) => !d.merged_into);
   if (added.length) toast(`새 견적 문의 ${added.length}건: ${added.map((d) => d.org_name).join(", ")}`);
   // 견적서 화면 기관명 칸에서 고를 수 있게 (같은 이름이면 그 기관 거래에 연결되고 '견적'이 체크된다)
   const dl = $("#org-list");
@@ -492,15 +509,17 @@ async function optimisticRun(id, change, body) {
     applyFrom(id, j.deal, body);
     return j.deal;
   } catch (e) {
-    applyFrom(id, before, body);
+    applyFrom(id, before, body, true);
     toast("저장하지 못해 되돌렸습니다. 잠시 후 다시 눌러 주세요.");
   }
 }
-function applyFrom(id, src, body) {
+function applyFrom(id, src, body, revert) {
   const cur = DEALS.find((x) => x.id === id);
   if (!cur) return;
   const next = { ...cur, ...pickServer(src, body), steps: { ...cur.steps } };
-  for (const k of body.step === "doc_invoice" && body.value ? ["doc_invoice", "doc_statement"] : body.step ? [body.step] : []) {
+  const keys = !body.step ? [] : body.value ? [body.step, "doc_statement", "paid", "doc_invoice", "done"] : [body.step];
+  for (const k of keys) {
+    if (!revert && k !== body.step && cur.steps[k] && !src.steps[k]) continue; // 자동 칸은 서버가 새로 채운 것만 받아 온다
     if (src.steps[k]) next.steps[k] = src.steps[k];
     else delete next.steps[k];
   }
@@ -516,6 +535,8 @@ function check(id, step, value) {
       if (value) {
         d.steps[step] = mark();
         if (step === "doc_invoice" && !d.steps.doc_statement) d.steps.doc_statement = d.steps[step];
+        // 발송·계산서·입금이 다 끝나면 '완료'도 자동으로
+        if (step !== "done" && !d.steps.done && d.steps.ship && d.steps.doc_invoice && d.steps.paid) d.steps.done = { at: new Date().toISOString(), by: "자동" };
       } else delete d.steps[step];
     },
     { action: "check", id, step, value },
@@ -561,6 +582,11 @@ $("#deal-rows").addEventListener("click", (e) => {
     const value = x.dataset.ignore === "1";
     toast(value ? "무시 목록으로 옮겼습니다" : "되돌렸습니다", () => setIgnore(id, !value));
     return setIgnore(id, value);
+  }
+  const money = e.target.closest("[data-money]");
+  if (money) {
+    e.stopPropagation();
+    return openDeal(DEALS.find((x) => x.id === id), "money");
   }
   const tick = e.target.closest(".tick, .inv");
   if (tick) {
@@ -625,8 +651,9 @@ function dealForm(d) {
     </details>
     <div class="grid two">
       <div class="field"><label for="f-due">도착 희망일</label><input id="f-due" class="input" value="${v(d?.due_date)}" placeholder="예: 12/24"></div>
-      ${d ? `<div class="field"><label for="f-paid">입금된 금액(원)</label><input id="f-paid" class="input num" type="number" min="0" value="${d.paid_amount || ""}" placeholder="분할 입금일 때"></div>` : ""}
+      <div class="field"><label for="f-type">거래 유형</label><select id="f-type" class="select">${[["", "일반"], ...Object.entries(TYPES)].map(([k, l]) => `<option value="${k}" ${(d?.deal_type || "") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     </div>
+    <div class="field"><label for="f-contract">확정 금액(원) <span class="hint">계약·확정된 금액이 견적과 다를 때만. 비우면 견적 금액${d ? ` ${won(d.total)}원` : ""}</span></label><input id="f-contract" class="input num" type="number" min="0" value="${d?.contract_amount ?? ""}" placeholder="견적 금액 그대로"></div>
     <div class="grid two">
       <div class="field"><label for="f-addr">배송 주소</label><input id="f-addr" class="input" value="${v(d?.org_address)}"></div>
       <div class="field"><label for="f-inv">계산서 이메일</label><input id="f-inv" class="input" value="${v(d?.org_invoice_email)}"></div>
@@ -653,7 +680,8 @@ function formValues() {
     discountRate: Number($("#f-discount").value) || 0,
     shipping: $("#f-ship").value === "" ? "" : Number($("#f-ship").value),
     dueDate: $("#f-due").value,
-    paidAmount: $("#f-paid") ? Number($("#f-paid").value) || 0 : 0,
+    contractAmount: $("#f-contract").value,
+    dealType: $("#f-type").value,
     address: $("#f-addr").value,
     invoiceEmail: $("#f-inv").value,
     memo: $("#f-memo").value,
@@ -673,6 +701,8 @@ function openDeal(d, focusDocs) {
           return `<label class="step"><button type="button" class="tick" role="checkbox" aria-checked="${s ? "true" : "false"}" data-step="${k}">${s ? "✓" : ""}</button><span>${label}<small>${s ? `${fullDate(s.at)} · ${esc(s.by)}` : "&nbsp;"}</small></span></label>`;
         })
         .join("")}</div></div>
+      <div id="money">${moneyHtml(d)}</div>
+      ${historyHtml(d)}
       <div class="file-drop" id="file-drop"><p class="section-title">파일 <span class="hint">통장사본·계약서·받은 서류 등, 한 파일 3MB까지</span></p><ul class="files" id="files"><li class="hint">불러오는 중…</li></ul>
         <div class="file-drop-row"><label class="btn">파일 올리기<input type="file" id="file-input" multiple hidden></label><span class="hint">또는 여기로 파일을 끌어다 놓으세요</span><span class="hint" id="file-status"></span></div><div id="file-err" class="alert alert-err" hidden style="margin-top:8px"></div></div>
       <div><p class="section-title">기관 <button type="button" class="link" id="open-org">메모·지난 거래 보기${d.note_count ? ` (${d.note_count})` : ""}</button></p></div>`
@@ -698,6 +728,8 @@ function openDeal(d, focusDocs) {
     });
     $("#open-org").addEventListener("click", () => openOrg(d.org_id));
     wireFiles(d);
+    wireMoney(d);
+    wireHistory(d);
     $("#f-label").addEventListener("click", () => {
       const addr = $("#f-addr").value.trim();
       if (!addr) {
@@ -717,7 +749,8 @@ function openDeal(d, focusDocs) {
       renderDeals();
       closeSheet();
     });
-    if (focusDocs) $("#sheet-body .steps").scrollIntoView();
+    if (focusDocs === "money") $("#money").scrollIntoView();
+    else if (focusDocs) $("#sheet-body .steps").scrollIntoView();
   } else {
     wireOrgSuggest();
     $("#f-org").focus();
@@ -736,6 +769,85 @@ function openDeal(d, focusDocs) {
     openDeal(j.deal);
   });
 }
+// ── 입금 내역(분할 입금)·계산서 나눠 발행. 바꿀 때마다 이 부분만 다시 그린다 (아래 입력란에 적던 내용은 그대로)
+function moneyHtml(d) {
+  const total = amt(d);
+  const pays = d.payments || [];
+  const invs = d.invoices || [];
+  const left = Math.max(0, total - d.paid_amount);
+  const today = kstYmd();
+  return `
+    <p class="section-title">입금 내역 <span class="hint">${won(d.paid_amount)} / ${won(total)}원${d.contract_amount != null ? " (확정 금액)" : ""}${pays.length ? ` · ${pays.length}회` : ""}${left && d.paid_amount ? ` · 남은 ${won(left)}원` : ""}</span></p>
+    <ul class="money-list">${pays
+      .map((p) => `<li><span>${p.paid_on ? mdOf(p.paid_on) : "날짜 없음"}</span><b>${won(p.amount)}원</b><span class="hint">${esc(p.memo)}${p.created_by ? ` · ${esc(p.created_by)}` : ""}</span><button type="button" class="link" data-del-pay="${p.id}">삭제</button></li>`)
+      .join("") || '<li class="hint">아직 입금 기록이 없습니다. 한 번에 다 들어오면 목록의 \'입금\' 칸만 체크해도 됩니다.</li>'}</ul>
+    <div class="money-add"><input type="date" class="input" id="pay-date" value="${today}" aria-label="입금일"><input type="number" class="input num" id="pay-amt" min="1" value="${left || ""}" placeholder="금액" aria-label="입금 금액"><input class="input" id="pay-memo" maxlength="60" placeholder="메모 (예: 1차분)" aria-label="입금 메모"><button type="button" class="btn" id="pay-add">입금 추가</button></div>
+    <p class="section-title" style="margin-top:16px">계산서 나눠 발행 <span class="hint">한 번에 발행하면 여기는 비워 두고 위 '계산서 발행 예정일'만 쓰세요</span></p>
+    <ul class="money-list">${invs
+      .map((i) => `<li><span>${i.plan_date ? `${mdOf(i.plan_date)} 예정` : "날짜 미정"}</span><b>${i.amount ? `${won(i.amount)}원` : ""}</b><button type="button" class="inv ${i.issued_at ? "issued" : dueCls(i.plan_date)}" data-issue="${i.id}" data-v="${i.issued_at ? 0 : 1}" title="${i.issued_at ? esc(`${fullDate(i.issued_at)} ${i.issued_by || ""} 발행`) : "누르면 발행 체크"}">${i.issued_at ? `✓ ${mdOf(kstYmd(new Date(i.issued_at)))} 발행` : "발행 전"}</button><button type="button" class="link" data-del-inv="${i.id}">삭제</button></li>`)
+      .join("")}</ul>
+    <div class="money-add"><input type="date" class="input" id="inv-date" aria-label="발행 예정일"><input type="number" class="input num" id="inv-amt" min="0" placeholder="금액 (선택)" aria-label="계산서 금액"><button type="button" class="btn" id="inv-add">계산서 추가</button></div>
+    <div id="money-err" class="alert alert-err" hidden style="margin-top:8px"></div>`;
+}
+function wireMoney(d) {
+  const box = $("#money");
+  const run = async (body) => {
+    const r = await api(body);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.deal) return showErr($("#money-err"), j.message || "저장하지 못했습니다.");
+    Object.assign(d, j.deal);
+    replaceDeal(j.deal);
+    box.innerHTML = moneyHtml(d);
+    // 자동으로 바뀐 체크(입금·계산서·완료)를 위 진행 단계에도 반영
+    document.querySelectorAll("#sheet-body .steps .tick").forEach((t) => {
+      const st = d.steps[t.dataset.step];
+      t.setAttribute("aria-checked", st ? "true" : "false");
+      t.textContent = st ? "✓" : "";
+      t.nextElementSibling.querySelector("small").innerHTML = st ? `${fullDate(st.at)} · ${esc(st.by)}` : "&nbsp;";
+    });
+  };
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.id === "pay-add") return run({ action: "addPayment", dealId: d.id, paidOn: $("#pay-date").value, amount: Number($("#pay-amt").value), memo: $("#pay-memo").value });
+    if (b.id === "inv-add") return run({ action: "addInvoice", dealId: d.id, planDate: $("#inv-date").value, amount: Number($("#inv-amt").value) || 0 });
+    if (b.dataset.delPay) return confirm("이 입금 기록을 지울까요?") && run({ action: "deletePayment", id: Number(b.dataset.delPay) });
+    if (b.dataset.delInv) return confirm("이 계산서 줄을 지울까요?") && run({ action: "deleteInvoice", id: Number(b.dataset.delInv) });
+    if (b.dataset.issue) return run({ action: "issueInvoice", id: Number(b.dataset.issue), value: b.dataset.v === "1" });
+  });
+}
+
+// ── 견적 이력: 같은 기관의 중복 거래(챗봇으로 여러 번 들어온 문의 등)를 이 거래 아래로 합친다. 지우지 않으며 '분리'로 되돌린다.
+function historyHtml(d) {
+  const merged = d.merged || [];
+  const others = DEALS.filter((x) => x.org_id === d.org_id && x.id !== d.id);
+  if (!merged.length && !others.length) return "";
+  const src = (x) => ({ chatbot: "챗봇", sheet: "챗봇", sheet_demand: "수요 문의" })[x.source] || "직접";
+  return `<div id="history"><p class="section-title">견적 이력 <span class="hint">같은 기관의 중복 문의를 이 거래 아래로 합칩니다. 원본은 지우지 않습니다</span></p>
+    <ul class="money-list">${merged
+      .map((m) => `<li><span>${ymd(m.created_at)}</span><b>${qtyText(m)}권 · ${won(m.total)}원</b><span class="hint">${src(m)}${m.memo ? ` · ${esc(memoSummary(m.memo).slice(0, 40))}` : ""}</span><button type="button" class="link" data-unmerge="${m.id}">분리</button></li>`)
+      .join("")}${others
+      .map((x) => `<li class="other"><span>${ymd(x.created_at)}</span><b>${qtyText(x)}권 · ${won(amt(x))}원</b><span class="hint">${src(x)} · 아직 따로 있는 거래${Object.keys(x.steps).length ? " (체크 기록 있음)" : ""}</span><button type="button" class="link" data-merge="${x.id}">이 거래로 합치기</button></li>`)
+      .join("")}</ul><div id="hist-err" class="alert alert-err" hidden style="margin-top:8px"></div></div>`;
+}
+function wireHistory(d) {
+  const box = $("#history");
+  if (!box) return;
+  box.addEventListener("click", async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const body = b.dataset.merge ? { action: "merge", id: Number(b.dataset.merge), into: d.id } : b.dataset.unmerge ? { action: "unmerge", id: Number(b.dataset.unmerge) } : null;
+    if (!body) return;
+    const r = await api(body);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return showErr($("#hist-err"), j.message || "처리하지 못했습니다.");
+    await loadDeals();
+    const nd = DEALS.find((x) => x.id === d.id);
+    if (nd) openDeal(nd);
+    toast(b.dataset.merge ? "견적 이력으로 합쳤습니다" : "따로 떼어 냈습니다");
+  });
+}
+
 // 파일을 끌어다 놓을 곳이 아닌 데 떨어뜨려도 브라우저가 그 파일을 열어 화면을 떠나지 않게 막는다
 for (const ev of ["dragover", "drop"]) window.addEventListener(ev, (e) => { if (e.dataTransfer?.types?.includes("Files") && !e.target.closest?.("#file-drop")) e.preventDefault(); });
 
