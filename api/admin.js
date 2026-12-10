@@ -8,11 +8,12 @@ import { checkPasscode, currentUser, loginCookie, logoutCookie } from "./_auth.j
 import { dbConfigured, q, upsertOrg } from "./_db.js";
 
 // 거래 줄의 체크 칸. "done"(완료)을 체크하면 다른 칸과 상관없이 끝난 거래로 본다.
-export const STEPS = ["quote", "confirm", "print", "ship", "paid", "doc_statement", "doc_invoice", "doc_cert", "done"];
+export const STEPS = ["quote", "confirm", "print", "ship", "paid", "doc_statement", "doc_invoice", "doc_cert", "doc_regno", "done"];
 
 const DEAL_SQL = `select d.*, c.code as company_code, c.name as company_name, o.name as org_name, o.address as org_address, o.invoice_email as org_invoice_email,
   (select count(*) from org_notes n where n.org_id = o.id)::int as note_count,
-  (select count(*) from deal_files f where f.deal_id = d.id)::int as file_count
+  (select count(*) from deal_files f where f.deal_id = d.id)::int as file_count,
+  exists(select 1 from deal_files f where f.deal_id = d.id and f.name ~ '고유번호|사업자') as has_regno_file
   from deals d join orgs o on o.id = d.org_id left join companies c on c.id = d.company_id`;
 
 // 청구 업체: id로 찾고, 없거나 DB가 없으면 기본 업체(A, 인브리프)
@@ -61,6 +62,7 @@ async function dealFields(body, user) {
     todo: clean(body.todo, 100),
     todo_due: ymdOnly(body.todoDue),
     invoice_date: ymdOnly(body.invoiceDate),
+    production: Boolean(body.production),
     created_by: user.name,
   };
 }
@@ -170,7 +172,7 @@ export default async function handler(req, res) {
     return sendPdf(res, pdf, fileSafe(`견적서_${company.name || "인브리프"}_${customer.org}_${quoteNo}.pdf`));
   }
 
-  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore", "star", "quoteLog", "quoteLogPdf"].includes(body.action)) {
+  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore", "star", "ball", "quoteLog", "quoteLogPdf"].includes(body.action)) {
     if (!dbConfigured()) return res.status(503).json({ ok: false, message: "DB가 아직 연결되지 않았습니다." });
     try {
       return await dataAction(body, user, res);
@@ -306,8 +308,8 @@ async function dataAction(body, user, res) {
       const paid = Math.max(0, Math.floor(Number(body.paidAmount) || 0));
       await q(
         `update deals set contact_name=$2, phone=$3, email=$4, qty=$5, prices=$6, color=$7, discount_rate=$8, shipping=$9, total=$10,
-         due_date=$11, memo=$12, paid_amount=$13, company_id=$14, todo=$15, todo_due=$16, invoice_date=$17, updated_at=now() where id=$1`,
-        [id, f.contact_name, f.phone, f.email, f.qty, f.prices, f.color, f.discount_rate, f.shipping, f.total, f.due_date, f.memo, paid, f.company_id, f.todo, f.todo_due, f.invoice_date],
+         due_date=$11, memo=$12, paid_amount=$13, company_id=$14, todo=$15, todo_due=$16, invoice_date=$17, production=$18, updated_at=now() where id=$1`,
+        [id, f.contact_name, f.phone, f.email, f.qty, f.prices, f.color, f.discount_rate, f.shipping, f.total, f.due_date, f.memo, paid, f.company_id, f.todo, f.todo_due, f.invoice_date, f.production],
       );
       const d = await q(`${DEAL_SQL} where d.id = $1`, [id]);
       return res.status(200).json({ ok: true, deal: d.rows[0] });
@@ -347,6 +349,13 @@ async function dataAction(body, user, res) {
       const l = r.rows[0];
       if (!l?.pdf) return res.status(404).json({ ok: false, message: "파일이 없습니다." });
       return sendPdf(res, l.pdf, fileSafe(`견적서_${l.company_name}_${l.org}_${l.quote_no}.pdf`));
+    }
+    // 공: 지금 누가 움직여야 하는지 (us 우리 / them 기관 / '' 없음). 바꾼 때부터 'N일째'를 센다.
+    case "ball": {
+      const v = ["us", "them"].includes(body.value) ? body.value : "";
+      await q(`update deals set ball = $2, ball_at = case when $2 = '' then null else now() end, updated_at = now() where id = $1`, [id, v]);
+      const d = await q(`${DEAL_SQL} where d.id = $1`, [id]);
+      return res.status(200).json({ ok: true, deal: d.rows[0] });
     }
     case "deleteDeal": {
       await q(`delete from deals where id = $1`, [id]);

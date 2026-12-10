@@ -106,6 +106,9 @@ create table if not exists quote_log (
   created_by text not null default '',
   created_at timestamptz not null default now()
 );
+alter table deals add column if not exists ball text not null default '';
+alter table deals add column if not exists ball_at timestamptz;
+alter table deals add column if not exists production boolean not null default false;
 alter table deals add column if not exists todo text not null default '';
 alter table deals add column if not exists todo_due text not null default '';
 alter table deals add column if not exists invoice_date text not null default '';
