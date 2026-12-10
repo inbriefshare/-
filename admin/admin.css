@@ -131,3 +131,6 @@ button,input,select,textarea{font:inherit;color:inherit}
 .files li{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .files .hint{font-size:12px}
 .link.danger{color:#b42318;font-size:12px;margin-left:auto}
+.brand img{display:block;width:100%;max-width:168px;height:auto}
+.login-logo{width:100%;max-width:280px;height:auto}
+@media (max-width:900px){.brand img{max-width:110px}}
