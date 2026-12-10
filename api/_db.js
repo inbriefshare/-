@@ -88,7 +88,36 @@ async function seed(p) {
      values ('A', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'standard', 0) on conflict (code) do nothing`,
     [SUPPLIER.company, SUPPLIER.brand, SUPPLIER.regNo, SUPPLIER.ceo, SUPPLIER.address, SUPPLIER.tel, SUPPLIER.fax, SUPPLIER.bank, SUPPLIER.account, SUPPLIER.holder],
   );
+  // B·C: 사용자가 운영하는 업체. 사용자가 준 엑셀 견적서 양식의 사업자 정보와 단가 규칙 (2026-12-10)
+  for (const c of OWN_COMPANIES) {
+    await p.query(
+      `insert into companies (code, name, reg_no, ceo, address, layout, rules, sort)
+       values ($1, $2, $3, $4, $5, 'simple', $6, $7) on conflict (code) do nothing`,
+      [c.code, c.name, c.reg_no, c.ceo, c.address, JSON.stringify(c.rules), c.sort],
+    );
+  }
 }
+
+const OWN_COMPANIES = [
+  {
+    code: "B",
+    name: "KPC 프린팅",
+    reg_no: "658-12-00535",
+    ceo: "공문섭",
+    address: "경기도 고양시 일산동구 장항로 226-44",
+    sort: 1,
+    rules: { prices: { v1: 7500 }, pages: { v1: 140, v2: 96, v3: 96 }, shipPerBox: 15000, freeShipMinQty: 0, vatRate: 10, roundDownTo: 10000 },
+  },
+  {
+    code: "C",
+    name: "트래블고고",
+    reg_no: "351-43-00491",
+    ceo: "이나영",
+    address: "경기 고양시 덕양구 향동로 217, A동 402호",
+    sort: 2,
+    rules: { prices: { v1: 7430, v2: 5000, v3: 5000 }, pages: { v1: 140, v2: 96, v3: 96 }, shipPerBox: 0, freeShipMinQty: 0, vatRate: 0, roundDownTo: 0 },
+  },
+];
 
 export async function q(text, params) {
   const p = getPool();
