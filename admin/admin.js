@@ -46,6 +46,7 @@ function go(view) {
   document.querySelectorAll(".nav button").forEach((b) => b.setAttribute("aria-current", b.dataset.view === view ? "page" : "false"));
   document.querySelectorAll("[data-page]").forEach((p) => (p.hidden = p.dataset.page !== view));
   $("#title").textContent = document.querySelector(`.nav [data-view="${view}"]`).textContent;
+  if (view === "quote") loadQuoteLog();
 }
 document.querySelectorAll(".nav button").forEach((b) => b.addEventListener("click", () => go(b.dataset.view)));
 
@@ -121,7 +122,26 @@ function refreshQuote() {
 $("#quote-form").addEventListener("input", refreshQuote);
 $("#quote-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  download({ action: "quotePdf", ...quoteInput() }, $("#q-err"), $("#q-download"));
+  download({ action: "quotePdf", ...quoteInput() }, $("#q-err"), $("#q-download")).then(loadQuoteLog);
+});
+
+// ── 견적서 제작 이력
+async function loadQuoteLog() {
+  if (!$("#qlog-rows")) return;
+  const r = await api({ action: "quoteLog" });
+  const j = await r.json().catch(() => ({}));
+  const log = j.log || [];
+  $("#qlog-empty").hidden = log.length > 0;
+  $("#qlog-rows").innerHTML = log
+    .map(
+      (l) => `<tr><td>${fullDate(l.created_at)}</td><td>${esc(l.org)}</td><td>${esc(l.contact)}</td><td class="num">${qtyText(l)}</td><td class="num">${won(l.total)}</td><td>${esc(l.quote_no)}</td><td>${esc(l.created_by)}</td>
+      <td class="c">${l.has_pdf ? `<button type="button" class="link" data-log="${l.id}">PDF 받기</button>` : ""}</td></tr>`,
+    )
+    .join("");
+}
+$("#qlog-rows").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-log]");
+  if (b) download({ action: "quoteLogPdf", id: Number(b.dataset.log) }, $("#qlog-err"), b);
 });
 
 // ── 청구 업체 선택
@@ -129,6 +149,9 @@ function companyPrice(c, p) {
   return c?.rules?.prices?.[p.id] ?? p.price;
 }
 function renderCompanyPicker() {
+  // 업체가 하나뿐이면 고를 것 없이 이름만 보여 준다
+  $("#q-company").classList.toggle("seg", COMPANIES.length > 1);
+  if (COMPANIES.length <= 1) return ($("#q-company").innerHTML = `<span style="font-size:14px">${esc(COMPANIES[0]?.name || "인브리프 커뮤니케이션")}</span>`);
   $("#q-company").innerHTML = COMPANIES.map(
     (c) => `<button type="button" data-id="${c.id}" aria-pressed="${c.id === Q_COMPANY}">${esc(c.code)} · ${esc(c.name)}</button>`,
   ).join("");
@@ -252,6 +275,8 @@ const isDone = (d) => Boolean(d.steps.done);
 const unpaid = (d) => !d.steps.done && !d.steps.paid && (d.steps.confirm || d.steps.ship);
 const qtyText = (d) => ["v1", "v2", "v3"].map((k) => d.qty?.[k] || 0).join("·");
 
+// 별표한 거래가 맨 위, 그 안에서는 최근 접수 순
+const byStar = (a, b) => Boolean(b.starred_at) - Boolean(a.starred_at) || new Date(b.created_at) - new Date(a.created_at);
 function filtered() {
   const term = $("#search").value.trim();
   return DEALS.filter((d) => {
@@ -262,7 +287,7 @@ function filtered() {
     if (TAB === "done" && !isDone(d)) return false;
     if (term && !`${d.org_name} ${d.contact_name}`.includes(term)) return false;
     return true;
-  });
+  }).sort(byStar);
 }
 
 function renderDeals() {
@@ -290,7 +315,8 @@ function renderDeals() {
   $("#deals-empty").hidden = rows.length > 0;
   $("#deal-rows").innerHTML = rows
     .map(
-      (d) => `<tr data-id="${d.id}" class="${d.ignored_at ? "ignored" : ""}">
+      (d) => `<tr data-id="${d.id}" class="${d.ignored_at ? "ignored" : ""}${d.starred_at ? " starred" : ""}">
+      <td class="c"><button type="button" class="row-star" data-star="${d.starred_at ? 0 : 1}" aria-pressed="${Boolean(d.starred_at)}" title="${d.starred_at ? `관심 기관 해제 (${esc(d.starred_by || "")} 표시)` : "관심 기관으로 맨 위에 올리기"}" aria-label="별표">${d.starred_at ? "★" : "☆"}</button></td>
       <td>${ymd(d.created_at)}</td>
       <td><span class="org-name">${esc(d.org_name)}</span>${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}</td>
       <td>${esc(d.contact_name)}</td>
@@ -337,6 +363,13 @@ $("#deal-rows").addEventListener("click", (e) => {
   const tr = e.target.closest("tr");
   if (!tr) return;
   const id = Number(tr.dataset.id);
+  const star = e.target.closest(".row-star");
+  if (star) {
+    e.stopPropagation();
+    return api({ action: "star", id, value: star.dataset.star === "1" })
+      .then((r) => r.json())
+      .then((j) => j.deal && replaceDeal(j.deal));
+  }
   const x = e.target.closest(".row-x");
   if (x) {
     e.stopPropagation();
@@ -455,7 +488,7 @@ function openDeal(d, focusDocs) {
     $("#open-org").addEventListener("click", () => openOrg(d.org_id));
     wireFiles(d);
     $("#f-pdf").addEventListener("click", (e) =>
-      download({ action: "quotePdf", org: d.org_name, name: $("#f-contact").value, quoteNo: d.quote_no || `D-${d.id}`, ...formValues() }, $("#f-err"), e.currentTarget),
+      download({ action: "quotePdf", dealId: d.id, org: d.org_name, name: $("#f-contact").value, quoteNo: d.quote_no || `D-${d.id}`, ...formValues() }, $("#f-err"), e.currentTarget),
     );
     $("#f-del").addEventListener("click", async () => {
       if (!confirmDelete(d)) return;

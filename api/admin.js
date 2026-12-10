@@ -138,10 +138,17 @@ export default async function handler(req, res) {
     if (!customer.org) return res.status(400).json({ ok: false, message: "기관명을 적어 주세요." });
     if (company.layout === "simple" && !company.reg_no) return res.status(400).json({ ok: false, message: "청구 업체 옆 '업체 정보 관리'에서 이 업체의 사업자 정보를 먼저 등록해 주세요." });
     const pdf = await renderQuote({ company, quoteNo, customer, quote });
+    if (dbConfigured()) {
+      // 견적서 제작 이력: 만든 PDF를 그대로 남겨 나중에 같은 파일을 다시 받을 수 있게 한다
+      await q(
+        `insert into quote_log (quote_no, company_name, org, contact, qty, total, deal_id, pdf, created_by) values ($1,$2,$3,$4,$5,$6,(select id from deals where id = $7),$8,$9)`,
+        [quoteNo, company.name || "인브리프", customer.org, customer.name, JSON.stringify(Object.fromEntries(quote.lines.map((l) => [l.id, l.qty]))), quote.total, Number(body.dealId) || 0, pdf, user.name],
+      ).catch((e) => console.error("quote_log", e.message));
+    }
     return sendPdf(res, pdf, fileSafe(`견적서_${company.name || "인브리프"}_${customer.org}_${quoteNo}.pdf`));
   }
 
-  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore"].includes(body.action)) {
+  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore", "star", "quoteLog", "quoteLogPdf"].includes(body.action)) {
     if (!dbConfigured()) return res.status(503).json({ ok: false, message: "DB가 아직 연결되지 않았습니다." });
     try {
       return await dataAction(body, user, res);
@@ -252,6 +259,22 @@ async function dataAction(body, user, res) {
       await q(`update deals set ignored_at = case when $2 then now() else null end, ignored_by = case when $2 then $3 else null end, updated_at = now() where id = $1`, [id, Boolean(body.value), user.name]);
       const d = await q(`${DEAL_SQL} where d.id = $1`, [id]);
       return res.status(200).json({ ok: true, deal: d.rows[0] });
+    }
+    // 별표(관심 기관): 목록 맨 위에 올린다
+    case "star": {
+      await q(`update deals set starred_at = case when $2 then now() else null end, starred_by = case when $2 then $3 else null end where id = $1`, [id, Boolean(body.value), user.name]);
+      const d = await q(`${DEAL_SQL} where d.id = $1`, [id]);
+      return res.status(200).json({ ok: true, deal: d.rows[0] });
+    }
+    case "quoteLog": {
+      const r = await q(`select id, quote_no, company_name, org, contact, qty, total, deal_id, created_by, created_at, pdf is not null as has_pdf from quote_log order by created_at desc limit 100`);
+      return res.status(200).json({ ok: true, log: r.rows });
+    }
+    case "quoteLogPdf": {
+      const r = await q(`select quote_no, company_name, org, pdf from quote_log where id = $1`, [id]);
+      const l = r.rows[0];
+      if (!l?.pdf) return res.status(404).json({ ok: false, message: "파일이 없습니다." });
+      return sendPdf(res, l.pdf, fileSafe(`견적서_${l.company_name}_${l.org}_${l.quote_no}.pdf`));
     }
     case "deleteDeal": {
       await q(`delete from deals where id = $1`, [id]);

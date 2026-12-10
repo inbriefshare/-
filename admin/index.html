@@ -64,7 +64,7 @@
           <div class="table-wrap">
             <table class="table deals">
               <thead><tr>
-                <th>접수일</th><th>기관</th><th>담당자</th><th class="num">1·2·3권</th><th class="num">금액</th>
+                <th class="c" style="width:36px" aria-label="별표"></th><th>접수일</th><th>기관</th><th>담당자</th><th class="num">1·2·3권</th><th class="num">금액</th>
                 <th class="c">견적</th><th class="c">확정</th><th class="c">인쇄</th><th class="c">발송</th><th class="c">입금</th><th class="c">완료</th><th>메모</th><th class="c" style="width:48px"></th>
               </tr></thead>
               <tbody id="deal-rows"></tbody>
@@ -107,6 +107,17 @@
           </div>
         </aside>
       </form>
+      <section class="panel" style="margin-top:16px">
+        <div class="panel-head"><h2>견적서 제작 이력</h2><span class="hint">여기서 만들었거나 거래 창에서 뽑은 견적서가 모두 남습니다. 누르면 그때 파일 그대로 다시 받습니다.</span></div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>만든 때</th><th>기관</th><th>담당자</th><th class="num">1·2·3권</th><th class="num">합계</th><th>견적번호</th><th>만든 사람</th><th class="c"></th></tr></thead>
+            <tbody id="qlog-rows"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="qlog-empty" hidden>아직 만든 견적서가 없습니다.</div>
+        <div id="qlog-err" class="alert alert-err" hidden style="margin:12px"></div>
+      </section>
     </div>
 
   </div>
