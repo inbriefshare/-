@@ -250,13 +250,14 @@ $("#sheet-body").addEventListener("submit", async (e) => {
 const COLS = [
   ["quote", "견적"],
   ["confirm", "확정"],
-  ["print", "인쇄"],
+  ["docs", "서류"],
   ["ship", "발송"],
   ["doc_invoice", "계산서"],
   ["paid", "입금"],
   ["done", "완료"],
 ];
 const DOCS = [
+  ["doc_regno", "고유번호증"],
   ["doc_statement", "거래명세표"],
   ["doc_invoice", "계산서"],
   ["doc_cert", "이수증"],
@@ -322,19 +323,21 @@ function filtered() {
     if (TAB === "unpaid" && !unpaid(d)) return false;
     if (TAB === "done" && !isDone(d)) return false;
     if (TAB === "stale" && !staleDays(d)) return false;
+    if (TAB === "week" && !thisWeek(d)) return false;
     if (term && !`${d.org_name} ${d.contact_name}`.includes(term)) return false;
     return true;
   }).sort(byStar);
 }
 
 function renderDeals() {
-  const counts = { open: 0, unpaid: 0, stale: 0, done: 0, all: DEALS.length, ignored: 0 };
+  const counts = { week: 0, open: 0, unpaid: 0, stale: 0, done: 0, all: DEALS.length, ignored: 0 };
   let unpaidSum = 0, unshipped = 0;
   for (const d of DEALS) {
     if (d.ignored_at) { counts.ignored++; continue; }
     if (isDone(d)) counts.done++;
     else counts.open++;
     if (staleDays(d)) counts.stale++;
+    if (thisWeek(d)) counts.week++;
     if (unpaid(d)) {
       counts.unpaid++;
       unpaidSum += Math.max(0, d.total - d.paid_amount);
@@ -373,19 +376,47 @@ function dealRow(d, more = 0, open = false) {
   return `<tr data-id="${d.id}" class="${cls}">
       <td class="c">${more < 0 ? "" : `<button type="button" class="row-star" data-star="${d.starred_at ? 0 : 1}" aria-pressed="${Boolean(d.starred_at)}" title="${d.starred_at ? `관심 기관 해제 (${esc(d.starred_by || "")} 표시)` : "관심 기관으로 맨 위에 올리기"}" aria-label="별표">${d.starred_at ? "★" : "☆"}</button>`}</td>
       <td>${ymd(d.created_at)}</td>
-      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${d.org_id}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건`}</button>` : ""}</td>
+      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${d.production ? `<span class="src prod">제작 · ${d.steps.print ? "인쇄 완료" : "인쇄 전"}</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${d.org_id}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건`}</button>` : ""}</td>
       <td class="contact">${esc(d.contact_name)}${d.phone ? `<a href="${telHref(d.phone)}" class="tel">${esc(d.phone)}</a>` : ""}</td>
       <td class="num">${qtyText(d)}</td>
       <td class="num">${won(d.total)}</td>
       ${COLS.map(([k, label]) => {
         if (k === "doc_invoice") return `<td class="c">${invoiceCell(d)}</td>`;
+        if (k === "docs") return `<td class="c">${docsCell(d)}</td>`;
         const st = stepState(d, k);
         const title = d.steps[k] ? `${fullDate(d.steps[k].at)} ${d.steps[k].by}` : label;
         return `<td class="c"><button class="tick" role="checkbox" aria-checked="${st}" data-step="${k}" title="${esc(title)}" aria-label="${label}">${st === "true" ? "✓" : st === "mixed" ? "–" : ""}</button></td>`;
       }).join("")}
       <td class="todo ${d.steps.done ? "" : dueCls(d.todo_due)}">${d.todo || d.todo_due ? `${esc(d.todo)}${d.todo_due ? `<span class="due">${mdOf(d.todo_due)}${d.todo ? "" : " 기한"}</span>` : ""}` : '<span class="muted">—</span>'}</td>
+      <td class="c">${ballCell(d)}</td>
       <td class="c"><button type="button" class="row-x" data-ignore="${d.ignored_at ? 0 : 1}" title="${d.ignored_at ? `되돌리기 (${esc(d.ignored_by || "")} 무시함)` : "무시 (취소선)"}" aria-label="${d.ignored_at ? "되돌리기" : "무시"}">${d.ignored_at ? "↺" : "✕"}</button></td></tr>`;
 }
+
+// 서류 칸: 고유번호증(파일 이름에 '고유번호·사업자'가 있거나 직접 체크) / 배송지 / 계산서 이메일. 셋 다 있으면 초록.
+function docsOf(d) {
+  return [
+    ["증", Boolean(d.has_regno_file || d.steps.doc_regno), "고유번호증(사업자등록증): 파일을 올리거나 거래 창 진행 단계에서 체크"],
+    ["주소", Boolean(d.org_address), "배송 주소: 거래 창에서 입력"],
+    ["메일", Boolean(d.org_invoice_email), "계산서 이메일: 거래 창에서 입력"],
+  ];
+}
+function docsCell(d) {
+  const list = docsOf(d);
+  const all = list.every(([, ok]) => ok);
+  return `<span class="docs ${all ? "all" : ""}">${list.map(([n, ok, t]) => `<i class="${ok ? "ok" : ""}" title="${esc(t)}">${ok ? "✓" : ""}${n}</i>`).join("")}</span>`;
+}
+// 공: 지금 누가 움직여야 하나. 누를 때마다 없음 → 우리 → 기관 → 없음
+const ballDays = (d) => (d.ball_at ? Math.floor((Date.now() - new Date(d.ball_at)) / 864e5) : 0);
+function ballCell(d) {
+  if (d.ball === "us") return `<button type="button" class="ball us" data-ball="them" title="우리가 할 차례. 누르면 '기관'으로">우리</button>`;
+  if (d.ball === "them") {
+    const n = ballDays(d);
+    return `<button type="button" class="ball them ${n >= 7 ? "long" : ""}" data-ball="" title="기관 회신 대기. 누르면 비움">기관${n ? ` ${n}일째` : ""}</button>`;
+  }
+  return `<button type="button" class="ball none" data-ball="us" title="누르면 '우리'로">–</button>`;
+}
+const setBall = (id, value) =>
+  optimistic(id, (d) => { d.ball = value; d.ball_at = value ? new Date().toISOString() : null; }, { action: "ball", id, value });
 
 // 계산서 칸: 미정 → '12/11 예정' → 발행 체크 시 '✓ 12/11'
 function invoiceCell(d) {
@@ -405,6 +436,14 @@ function toast(text, undo) {
   toastTimer = setTimeout(() => (t.hidden = true), 6000);
   if (undo) t.querySelector("button").onclick = () => { t.hidden = true; undo(); };
 }
+
+// 이번 주 할 일: 끝나지 않은 거래 중 기한이 이번 주 일요일까지(지난 것 포함)이거나 공이 '우리'인 것
+function weekEnd() {
+  const t = new Date(`${kstYmd()}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + ((7 - t.getUTCDay()) % 7));
+  return t.toISOString().slice(0, 10);
+}
+const thisWeek = (d) => !d.ignored_at && !d.steps.done && ((d.todo_due && d.todo_due <= weekEnd()) || d.ball === "us");
 
 // 들어온 지 하루가 안 된 거래는 색을 달리한다
 const isFresh = (d) => !d.ignored_at && Date.now() - new Date(d.created_at) < 864e5;
@@ -468,7 +507,7 @@ function applyFrom(id, src, body) {
   replaceDeal(next);
 }
 const pickServer = (d, body) =>
-  body.action === "star" ? { starred_at: d.starred_at, starred_by: d.starred_by } : body.action === "ignore" ? { ignored_at: d.ignored_at, ignored_by: d.ignored_by } : {};
+  body.action === "ball" ? { ball: d.ball, ball_at: d.ball_at } : body.action === "star" ? { starred_at: d.starred_at, starred_by: d.starred_by } : body.action === "ignore" ? { ignored_at: d.ignored_at, ignored_by: d.ignored_by } : {};
 const mark = () => ({ at: new Date().toISOString(), by: $("#me").textContent || "" });
 function check(id, step, value) {
   return optimistic(
@@ -505,6 +544,11 @@ $("#deal-rows").addEventListener("click", (e) => {
     const org = Number(grp.dataset.org);
     EXPANDED.has(org) ? EXPANDED.delete(org) : EXPANDED.add(org);
     return renderDeals();
+  }
+  const ball = e.target.closest(".ball");
+  if (ball) {
+    e.stopPropagation();
+    return setBall(id, ball.dataset.ball);
   }
   const star = e.target.closest(".row-star");
   if (star) {
@@ -557,6 +601,7 @@ function dealForm(d) {
         <div class="field"><label for="f-todo-due">기한</label><input id="f-todo-due" class="input" type="date" value="${v(d?.todo_due)}"></div>
         <div class="field"><label for="f-inv-date">계산서 발행 예정일</label><input id="f-inv-date" class="input" type="date" value="${v(d?.invoice_date)}"></div>
       </div>
+      <label class="check-line"><input type="checkbox" id="f-prod" ${d?.production ? "checked" : ""}> 제작 건 <span class="hint">(새로 인쇄하는 거래만 켜면 '인쇄' 단계가 생깁니다. 재고 출고는 끄세요)</span></label>
     </div>
     ${COMPANIES.length > 1 ? `<div class="field"><label for="f-company">청구 업체</label><select id="f-company" class="select">${COMPANIES.map((c) => `<option value="${c.id}" ${(d?.company_id || COMPANIES[0].id) === c.id ? "selected" : ""}>${esc(c.code)} · ${esc(c.name)}</option>`).join("")}</select></div>` : ""}
     ${d ? "" : `<div class="field suggest"><label for="f-org">기관명</label><input id="f-org" class="input" required autocomplete="off" placeholder="이름을 치면 예전 기관이 나옵니다"><ul id="org-suggest" hidden></ul></div>`}
@@ -615,13 +660,14 @@ function formValues() {
     todo: $("#f-todo").value,
     todoDue: $("#f-todo-due").value,
     invoiceDate: $("#f-inv-date").value,
+    production: $("#f-prod").checked,
     companyId: $("#f-company") ? Number($("#f-company").value) : 0,
   };
 }
 
 function openDeal(d, focusDocs) {
   const steps = d
-    ? `<div><p class="section-title">진행 단계 <span class="hint">체크하면 날짜와 이름이 남습니다</span></p><div class="steps">${[...COLS.filter(([k]) => k !== "done"), ...DOCS.filter(([k]) => !COLS.some(([c]) => c === k)), ["done", "완료"]]
+    ? `<div><p class="section-title">진행 단계 <span class="hint">체크하면 날짜와 이름이 남습니다</span></p><div class="steps">${[...COLS.filter(([k]) => k !== "done" && k !== "docs").flatMap((c) => (c[0] === "ship" && d.production ? [["print", "인쇄"], c] : [c])), ...DOCS.filter(([k]) => !COLS.some(([c]) => c === k)), ["done", "완료"]]
         .map(([k, label]) => {
           const s = d.steps[k];
           return `<label class="step"><button type="button" class="tick" role="checkbox" aria-checked="${s ? "true" : "false"}" data-step="${k}">${s ? "✓" : ""}</button><span>${label}<small>${s ? `${fullDate(s.at)} · ${esc(s.by)}` : "&nbsp;"}</small></span></label>`;

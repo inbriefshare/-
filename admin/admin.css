@@ -183,3 +183,20 @@ button,input,select,textarea{font:inherit;color:inherit}
 .deals th.c,.deals td.c{width:42px;padding:0 2px}
 .deals td:nth-child(3){white-space:normal;min-width:200px;padding-top:6px;padding-bottom:6px;line-height:1.5}
 .deals td.contact{max-width:150px;overflow:hidden;text-overflow:ellipsis}
+.docs{display:inline-flex;gap:3px}
+.docs i{font-style:normal;font-size:.6875rem;font-weight:600;padding:2px 5px;border-radius:4px;border:1px dashed var(--rule);color:var(--ink-3);white-space:nowrap}
+.docs i.ok{border-style:solid;color:var(--ink-2);background:var(--paper-2)}
+.docs.all i{background:#e6f4ea;border-color:#9fd3b0;color:#0f7a3d}
+.ball{all:unset;cursor:pointer;font-size:.75rem;font-weight:700;padding:3px 8px;border-radius:999px;white-space:nowrap}
+.ball.none{color:var(--ink-3)}
+.ball.us{background:var(--accent);color:#fff}
+.ball.them{background:var(--paper-2);color:var(--ink-2);border:1px solid var(--rule)}
+.ball.them.long{background:#fff3e0;border-color:#f0a030;color:#b35c00}
+.src.prod{color:#6a3fb5;background:#f1ebfb}
+.check-line{display:flex;align-items:center;gap:8px;font-size:.875rem;font-weight:600}
+.docs{gap:2px}
+.docs i{font-size:.625rem;padding:1px 4px}
+.deals td:nth-child(3){min-width:170px}
+.deals td.contact{max-width:110px}
+.deals th.num,.deals td.num{padding:0 6px}
+.table td.todo{max-width:200px}
