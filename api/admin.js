@@ -138,7 +138,7 @@ export default async function handler(req, res) {
     return sendPdf(res, pdf, fileSafe(`견적서_${company.name || "인브리프"}_${customer.org}_${quoteNo}.pdf`));
   }
 
-  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany"].includes(body.action)) {
+  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet"].includes(body.action)) {
     if (!dbConfigured()) return res.status(503).json({ ok: false, message: "DB가 아직 연결되지 않았습니다." });
     try {
       return await dataAction(body, user, res);
@@ -168,6 +168,10 @@ async function dataAction(body, user, res) {
         [`%${term.replace(/[%_]/g, "")}%`],
       );
       return res.status(200).json({ ok: true, orgs: r.rows });
+    }
+    case "importSheet": {
+      const result = await importSheet(body, user);
+      return res.status(200).json({ ok: true, ...result });
     }
     case "createDeal": {
       const orgName = clean(body.org, 60);
@@ -258,4 +262,76 @@ async function dataAction(body, user, res) {
       return res.status(200).json({ ok: true });
     }
   }
+}
+
+// ── 기존 구글 시트 가져오기 (한 번만 쓰는 기능)
+// 시트에서 표를 복사해 붙여 넣으면 브라우저가 칸을 나눠 rows로 보낸다. 머리글 줄로 탭 종류를 알아낸다.
+// 견적요청(챗봇) 탭 → 거래(접수번호로 중복 건너뜀), 수요 문의 탭 → 기관 메모(같은 내용이면 건너뜀).
+const num = (v) => {
+  const n = Number(String(v ?? "").replace(/[^0-9.-]/g, ""));
+  return Number.isFinite(n) ? Math.floor(n) : 0;
+};
+function kstTime(v) {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(String(v || "").trim());
+  if (!m) return null;
+  const p2 = (x) => String(x).padStart(2, "0");
+  return `${m[1]}-${p2(m[2])}-${p2(m[3])}T${p2(m[4])}:${m[5]}:${m[6] || "00"}+09:00`;
+}
+async function importSheet(body, user) {
+  const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, 3000).map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "").trim()) : []));
+  const hi = rows.findIndex((r) => r.includes("접수번호") || (r.includes("날짜") && r.includes("소속")));
+  if (hi < 0) return { kind: "unknown", added: 0, skipped: 0 };
+  const head = rows[hi];
+  const col = (name) => head.findIndex((h) => h.replace(/\s+/g, "").startsWith(name.replace(/\s+/g, "")));
+  const by = `${user} (시트 가져오기)`;
+  let added = 0;
+  let skipped = 0;
+
+  if (head.includes("접수번호")) {
+    const c = {
+      at: col("접수시각"), no: col("접수번호"), org: col("소속"), name: col("담당자"), phone: col("연락처"), email: col("이메일"),
+      v1: col("1권"), v2: col("2권"), v3: col("3권"), ship: col("배송비"), total: col("합계"), mail: col("메일 발송"), memo: col("문의사항"),
+    };
+    for (const r of rows.slice(hi + 1)) {
+      const g = (k) => (c[k] >= 0 ? r[c[k]] || "" : "");
+      const org = clean(g("org"), 60);
+      const no = clean(g("no"), 40);
+      if (!org || !no || org.includes("테스트")) { skipped++; continue; }
+      const exists = await q(`select 1 from deals where quote_no = $1`, [no]);
+      if (exists.rowCount) { skipped++; continue; }
+      const o = await upsertOrg(org);
+      const at = kstTime(g("at"));
+      const steps = g("mail") === "발송" ? { quote: { at: at || new Date().toISOString(), by: "시트" } } : {};
+      const ship = g("ship") === "" ? null : num(g("ship"));
+      await q(
+        `insert into deals (org_id, quote_no, source, contact_name, phone, email, qty, shipping, total, memo, steps, created_by, created_at, updated_at)
+         values ($1,$2,'sheet',$3,$4,$5,$6,$7,$8,$9,$10,$11,coalesce($12::timestamptz, now()),now())`,
+        [o.id, no, clean(g("name"), 40), clean(g("phone"), 40), clean(g("email"), 100),
+         JSON.stringify({ v1: num(g("v1")), v2: num(g("v2")), v3: num(g("v3")) }), ship, num(g("total")),
+         String(g("memo")).slice(0, 2000), JSON.stringify(steps), by, at],
+      );
+      added++;
+    }
+    return { kind: "quote", added, skipped };
+  }
+
+  // 수요 문의: 칸 이름이 있는 앞쪽은 "이름: 값"으로, 머리글 없는 뒤쪽 칸은 비고로 붙인다.
+  const iOrg = col("소속");
+  for (const r of rows.slice(hi + 1)) {
+    const org = clean(r[iOrg], 60);
+    if (!org) { skipped++; continue; }
+    const parts = [];
+    r.forEach((v, i) => {
+      if (!v || i === iOrg || v === "0") return;
+      const h = head[i] && head[i].trim();
+      parts.push(h ? `${h}: ${v}` : v);
+    });
+    const text = `[수요 문의 시트] ${parts.join(" · ")}`.slice(0, 2000);
+    const o = await upsertOrg(org);
+    const dup = await q(`select 1 from org_notes where org_id = $1 and body = $2`, [o.id, text]);
+    if (dup.rowCount) { skipped++; continue; }
+    await q(`insert into org_notes (org_id, author, body) values ($1, $2, $3)`, [o.id, by, text]);
+    added++;
+  }
+  return { kind: "demand", added, skipped };
 }

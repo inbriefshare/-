@@ -293,7 +293,7 @@ function renderDeals() {
     .map(
       (d) => `<tr data-id="${d.id}">
       <td>${ymd(d.created_at)}</td>
-      <td><span class="org-name">${esc(d.org_name)}</span>${d.source === "chatbot" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}</td>
+      <td><span class="org-name">${esc(d.org_name)}</span>${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}</td>
       <td>${esc(d.contact_name)}</td>
       <td class="num">${qtyText(d)}</td>
       <td class="num">${won(d.total)}</td>
@@ -435,7 +435,7 @@ function openDeal(d, focusDocs) {
         .join("")}</div></div>
       <div><p class="section-title">기관 <button type="button" class="link" id="open-org">메모·지난 거래 보기${d.note_count ? ` (${d.note_count})` : ""}</button></p></div>`
     : "";
-  openSheet(d ? `${d.source === "chatbot" ? "챗봇 접수" : "직접 등록"} · ${fullDate(d.created_at)}${d.quote_no ? " · " + d.quote_no : ""}` : "새 기관 등록", d ? d.org_name : "새 거래", steps + dealForm(d));
+  openSheet(d ? `${{ chatbot: "챗봇 접수", sheet: "챗봇 접수(시트에서 가져옴)" }[d.source] || "직접 등록"} · ${fullDate(d.created_at)}${d.quote_no ? " · " + d.quote_no : ""}` : "새 기관 등록", d ? d.org_name : "새 거래", steps + dealForm(d));
 
   if (d) {
     $("#sheet-body .steps").addEventListener("click", async (e) => {
@@ -584,3 +584,57 @@ const noteHtml = (n) => `<div class="note"><div class="meta"><span>${esc(n.autho
     $("#deals-wrap").hidden = true;
   }
 })();
+
+// ───────────────── 기존 구글 시트 가져오기 (한 번만) ─────────────────
+// 구글 시트에서 복사하면 칸은 탭, 줄은 줄바꿈, 칸 안 줄바꿈은 큰따옴표로 감싸진다.
+function parseTsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"' && cell === "") quoted = true;
+    else if (ch === "\t") { row.push(cell); cell = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+$("#import-sheet").addEventListener("click", () => {
+  openSheet("한 번만 하면 됩니다", "기존 구글 시트 가져오기", `<form id="import-form" class="grid">
+    <p class="hint" style="margin:0">구글 시트에서 탭 하나를 머리글 줄까지 포함해 통째로 선택하고(Ctrl+A) 복사해 아래에 붙여 넣어 주세요. 탭마다 한 번씩 하면 됩니다.</p>
+    <ul class="hint" style="margin:0;padding-left:18px"><li><b>견적요청</b> 탭: 거래 목록에 들어갑니다. 이미 있는 접수번호와 '테스트' 기관은 건너뜁니다.</li><li><b>수요 문의</b> 탭: 각 기관의 메모로 들어갑니다. 같은 내용은 두 번 들어가지 않습니다.</li></ul>
+    <textarea id="import-text" class="input" rows="10" style="height:200px;font-size:12px" placeholder="여기에 붙여 넣기"></textarea>
+    <div id="import-msg" class="alert" hidden></div>
+    <div><button class="btn btn-primary">가져오기</button></div></form>`);
+  $("#import-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const msg = $("#import-msg");
+    const rows = parseTsv($("#import-text").value);
+    e.submitter.disabled = true;
+    try {
+      const r = await api({ action: "importSheet", rows });
+      const j = await r.json().catch(() => ({}));
+      msg.hidden = false;
+      if (!r.ok || j.kind === "unknown") {
+        msg.className = "alert alert-err";
+        msg.textContent = j.message || "머리글 줄을 찾지 못했습니다. 견적요청 또는 수요 문의 탭을 머리글까지 포함해 복사해 주세요.";
+        return;
+      }
+      msg.className = "alert alert-info";
+      msg.textContent = `${j.kind === "quote" ? "거래" : "기관 메모"} ${j.added}건을 가져왔습니다. ${j.skipped}줄은 건너뛰었습니다.`;
+      $("#import-text").value = "";
+      loadDeals();
+    } finally {
+      e.submitter.disabled = false;
+    }
+  });
+});
