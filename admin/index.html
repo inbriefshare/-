@@ -38,7 +38,6 @@
     <nav class="nav">
       <button data-view="deals" aria-current="page">거래 목록</button>
       <button data-view="quote">견적서 만들기</button>
-      <button data-view="companies">업체 설정</button>
     </nav>
     <div class="rail-foot"><span id="me"></span><button id="logout">로그아웃</button></div>
   </aside>
@@ -80,7 +79,7 @@
         <section class="panel">
           <div class="panel-head"><h2>견적 내용</h2><span class="hint">정가가 기본값이고, 바꾸고 싶은 칸만 고치면 됩니다.</span></div>
           <div class="panel-body grid">
-            <div class="field" id="q-company-wrap" hidden><label>청구 업체</label><div class="seg" id="q-company"></div></div>
+            <div class="field" id="q-company-wrap"><label>청구 업체 <button type="button" class="link" id="edit-companies" style="margin-left:8px;font-size:12px">업체 정보 관리</button></label><div class="seg" id="q-company"></div></div>
             <div class="grid two">
               <div class="field"><label for="q-org">기관명</label><input id="q-org" class="input" required></div>
               <div class="field"><label for="q-name">담당자</label><input id="q-name" class="input"></div>
@@ -106,23 +105,8 @@
           </div>
         </aside>
       </form>
-      <form id="cmp-form" class="panel" style="margin-top:24px">
-        <div class="panel-head"><h2>가격 비교표 <span class="hint">내부 검토용</span></h2>
-          <div class="seg" id="cmp-count"><button type="button" data-n="1" aria-pressed="true">비교 1개</button><button type="button" data-n="2" aria-pressed="false">비교 2개</button></div></div>
-        <div class="panel-body grid">
-          <p class="hint" style="margin:0">위 견적과 같은 수량으로, 직접 입력한 비교 기준가를 나란히 계산합니다. '내부 검토용'이 찍힌 표로만 나가고 업체 정보·직인은 들어가지 않습니다.</p>
-          <div class="grid two" id="cmp-cols"></div>
-          <div id="cmp-err" class="alert alert-err" hidden></div>
-          <div><button class="btn">비교표 PDF 내려받기</button></div>
-        </div>
-      </form>
     </div>
 
-    <div class="page" data-page="companies" hidden>
-      <div class="alert alert-info" style="margin-bottom:16px">거래마다 실제로 판매·청구하는 업체를 고르면 그 업체 양식과 가격으로 견적서가 나옵니다. 사업자 정보는 여기서 직접 등록해 주세요.</div>
-      <div class="grid" id="company-list"></div>
-      <div style="margin-top:16px"><button type="button" class="btn" id="add-company">+ 업체 추가</button></div>
-    </div>
   </div>
 </div>
 <!-- 오른쪽 상세 창 -->

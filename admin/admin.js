@@ -129,7 +129,6 @@ function companyPrice(c, p) {
   return c?.rules?.prices?.[p.id] ?? p.price;
 }
 function renderCompanyPicker() {
-  $("#q-company-wrap").hidden = COMPANIES.length < 2;
   $("#q-company").innerHTML = COMPANIES.map(
     (c) => `<button type="button" data-id="${c.id}" aria-pressed="${c.id === Q_COMPANY}">${esc(c.code)} · ${esc(c.name)}</button>`,
   ).join("");
@@ -189,15 +188,23 @@ function companyCard(c) {
     </div></form>`;
 }
 function renderCompanies() {
-  $("#company-list").innerHTML = COMPANIES.map(companyCard).join("");
+  const list = $("#company-list");
+  if (list) list.innerHTML = COMPANIES.map(companyCard).join("");
 }
-$("#add-company").addEventListener("click", () => {
+$("#edit-companies").addEventListener("click", () => {
+  openSheet("견적서 만들기", "청구 업체 정보",
+    `<p class="hint" style="margin:0 0 16px">거래마다 실제로 판매·청구하는 업체 한 곳을 고르면 그 업체 양식과 가격으로 견적서가 나옵니다. 사업자 정보는 여기서 직접 등록해 주세요.</p><div class="grid" id="company-list"></div><div style="margin-top:16px"><button type="button" class="btn" id="add-company">+ 업체 추가</button></div>`);
+  renderCompanies();
+});
+$("#sheet-body").addEventListener("click", (e) => {
+  if (!e.target.closest("#add-company")) return;
   if (document.querySelector('[data-company="new"]')) return;
   $("#company-list").insertAdjacentHTML("beforeend", companyCard({ code: String.fromCharCode(65 + COMPANIES.length), layout: "simple", rules: {} }));
 });
-$("#company-list").addEventListener("submit", async (e) => {
-  e.preventDefault();
+$("#sheet-body").addEventListener("submit", async (e) => {
   const form = e.target;
+  if (!form.matches("[data-company]")) return;
+  e.preventDefault();
   const i = form.dataset.company;
   const g = (k) => $(`#c${i}-${k}`).value;
   const company = Object.fromEntries(CF.map(([k]) => [k, g(k)]));
@@ -211,46 +218,6 @@ $("#company-list").addEventListener("submit", async (e) => {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return showErr(form.querySelector(".alert"), j.message || "저장하지 못했습니다.");
   await loadCompanies();
-});
-
-// ── 가격 비교표 (내부 검토용)
-let CMP_N = 1;
-const CMP_DEFAULT = ["비교 1", "비교 2"];
-function renderCmp() {
-  document.querySelectorAll("#cmp-count button").forEach((b) => b.setAttribute("aria-pressed", Number(b.dataset.n) === CMP_N));
-  const keep = [0, 1].map((i) => ({
-    label: $(`#c-label-${i}`)?.value,
-    prices: Object.fromEntries(PRODUCTS.map((p) => [p.id, $(`#c-price-${i}-${p.id}`)?.value ?? ""])),
-    ship: $(`#c-ship-${i}`)?.value ?? "",
-  }));
-  $("#cmp-cols").innerHTML = [0, 1]
-    .slice(0, CMP_N)
-    .map(
-      (i) => `<div class="grid" style="border:1px solid var(--rule);border-radius:6px;padding:16px">
-        <div class="field"><label for="c-label-${i}">이름</label><input id="c-label-${i}" class="input" value="${esc(keep[i].label ?? CMP_DEFAULT[i])}"></div>
-        <div class="qty-grid">${PRODUCTS.map(
-          (p) => `<div class="field"><label for="c-price-${i}-${p.id}">${shortName(p).replace("안전사고예방 ", "")} 단가</label><input id="c-price-${i}-${p.id}" class="input num" type="number" min="0" value="${esc(keep[i].prices[p.id])}" placeholder="${p.price}"></div>`,
-        ).join("")}</div>
-        <div class="field"><label for="c-ship-${i}">택배비(원)</label><input id="c-ship-${i}" class="input num" type="number" min="0" placeholder="자동" value="${esc(keep[i].ship)}"></div>
-      </div>`,
-    )
-    .join("");
-}
-$("#cmp-count").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  CMP_N = Number(b.dataset.n);
-  renderCmp();
-});
-$("#cmp-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const base = quoteInput();
-  const others = [0, 1].slice(0, CMP_N).map((i) => ({
-    label: $(`#c-label-${i}`).value,
-    prices: Object.fromEntries(PRODUCTS.map((p) => [p.id, $(`#c-price-${i}-${p.id}`).value]).filter(([, v]) => v !== "")),
-    shipping: $(`#c-ship-${i}`).value === "" ? "" : Number($(`#c-ship-${i}`).value),
-  }));
-  download({ action: "comparePdf", ...base, others }, $("#cmp-err"), e.submitter);
 });
 
 // ───────────────── 거래 목록 ─────────────────
@@ -607,7 +574,6 @@ const noteHtml = (n) => `<div class="note"><div class="meta"><span>${esc(n.autho
       <td class="num" id="q-amt-${p.id}"></td></tr>`,
   ).join("");
   $("#app").hidden = false;
-  renderCmp();
   refreshQuote();
   if (j.db) {
     loadDeals();

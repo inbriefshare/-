@@ -126,3 +126,4 @@ button,input,select,textarea{font:inherit;color:inherit}
 .row-actions{display:flex;gap:8px;flex-wrap:wrap}
 .btn-danger{color:var(--out);background:var(--out-soft);border-color:var(--out-soft)}
 @media (max-width:900px){.kpis{grid-template-columns:1fr}.kpi{border-left:0;border-top:1px solid var(--rule)}.kpi:first-child{border-top:0}.toolbar .search{width:100%}}
+.sheet .grid.three{grid-template-columns:1fr 1fr}

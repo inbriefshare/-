@@ -2,7 +2,7 @@
 // POST {action:"login", passcode, name} / {action:"logout"} / GET -> 로그인 상태
 // POST {action:"quotePdf", ...}  견적서 PDF (권수·단가·할인율·택배비 지정)
 import { computeCustomQuote, PRODUCTS } from "./_business.js";
-import { buildQuotePdf, buildCompareTablePdf, buildSimpleQuotePdf } from "./_quotePdf.js";
+import { buildQuotePdf, buildSimpleQuotePdf } from "./_quotePdf.js";
 import { checkPasscode, currentUser, loginCookie, logoutCookie } from "./_auth.js";
 import { dbConfigured, q, upsertOrg } from "./_db.js";
 
@@ -133,29 +133,9 @@ export default async function handler(req, res) {
     const quoteNo = clean(body.quoteNo, 30) || quoteNumber(new Date());
     const customer = { org: clean(body.org, 60), name: clean(body.name, 30) };
     if (!customer.org) return res.status(400).json({ ok: false, message: "기관명을 적어 주세요." });
-    if (company.layout === "simple" && !company.reg_no) return res.status(400).json({ ok: false, message: "업체 설정에서 이 업체의 사업자 정보를 먼저 등록해 주세요." });
+    if (company.layout === "simple" && !company.reg_no) return res.status(400).json({ ok: false, message: "청구 업체 옆 '업체 정보 관리'에서 이 업체의 사업자 정보를 먼저 등록해 주세요." });
     const pdf = await renderQuote({ company, quoteNo, customer, quote });
     return sendPdf(res, pdf, fileSafe(`견적서_${company.name || "인브리프"}_${customer.org}_${quoteNo}.pdf`));
-  }
-
-  if (body.action === "comparePdf") {
-    let ours;
-    const others = [];
-    try {
-      ours = computeCustomQuote({ qty: body.qty, prices: body.prices, discountRate: body.discountRate, shipping: body.shipping });
-      for (const o of (Array.isArray(body.others) ? body.others : []).slice(0, 2)) {
-        others.push({
-          label: clean(o.label, 20) || `비교 ${others.length + 1}`,
-          q: computeCustomQuote({ qty: body.qty, prices: o.prices, discountRate: 0, shipping: o.shipping }),
-        });
-      }
-    } catch {
-      return res.status(400).json({ ok: false, message: "권수·단가·택배비를 확인해 주세요." });
-    }
-    if (ours.totalQty === 0) return res.status(400).json({ ok: false, message: "권수를 적어 주세요." });
-    if (!others.length) return res.status(400).json({ ok: false, message: "비교 기준을 하나 이상 적어 주세요." });
-    const pdf = await buildCompareTablePdf({ date: new Date(), project: clean(body.org, 60), ours, others });
-    return sendPdf(res, pdf, fileSafe(`가격비교표_내부용_${clean(body.org, 60) || "검토"}.pdf`));
   }
 
   if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany"].includes(body.action)) {
