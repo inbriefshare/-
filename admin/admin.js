@@ -122,7 +122,10 @@ function refreshQuote() {
 $("#quote-form").addEventListener("input", refreshQuote);
 $("#quote-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  download({ action: "quotePdf", ...quoteInput() }, $("#q-err"), $("#q-download")).then(loadQuoteLog);
+  download({ action: "quotePdf", ...quoteInput() }, $("#q-err"), $("#q-download")).then(() => {
+    loadQuoteLog();
+    loadDeals();
+  });
 });
 
 // ── 견적서 제작 이력
@@ -258,11 +261,14 @@ const DOCS = [
   ["doc_cert", "이수증"],
 ];
 let DEALS = [];
+const EXPANDED = new Set();
 let TAB = "open";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+// 올해 건은 12/10, 지난해 건은 25.8/11 처럼 연도를 붙인다
 const ymd = (iso) => {
   const d = new Date(iso);
-  return `${d.getMonth() + 1}/${d.getDate()}`;
+  const md = `${d.getMonth() + 1}/${d.getDate()}`;
+  return d.getFullYear() === new Date().getFullYear() ? md : `${String(d.getFullYear()).slice(2)}.${md}`;
 };
 const fullDate = (iso) =>
   new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
@@ -274,6 +280,27 @@ function stepState(d, key) {
 const isDone = (d) => Boolean(d.steps.done);
 const unpaid = (d) => !d.steps.done && !d.steps.paid && (d.steps.confirm || d.steps.ship);
 const qtyText = (d) => ["v1", "v2", "v3"].map((k) => d.qty?.[k] || 0).join("·");
+const qtySum = (d) => ["v1", "v2", "v3"].reduce((s, k) => s + (d.qty?.[k] || 0), 0);
+// 견적만 보내고 7일 넘게 확정이 안 된 거래 = 다시 연락할 곳. 두 달이 넘은 건은 지난 건으로 보고 띄우지 않는다.
+const STALE_DAYS = 7, STALE_MAX = 60;
+const staleDays = (d) => {
+  if (d.ignored_at || !d.steps.quote || d.steps.confirm || d.steps.done) return 0;
+  const days = Math.floor((Date.now() - new Date(d.steps.quote.at)) / 864e5);
+  return days >= STALE_DAYS && days <= STALE_MAX ? days : 0;
+};
+// 목록용 메모 요약: 시트 원문의 날짜·담당자·연락처·종류처럼 다른 칸에 이미 있는 항목은 빼고 남은 내용만
+const MEMO_HIDE = /^(날짜|소속|담당자|담당자 이름 및 직책|담당자연락처|연락처|전화|이메일|메일|종류|수량|필요 권수|권수)$/;
+function memoSummary(memo) {
+  return String(memo || "")
+    .split(/\n| · /)
+    .map((x) => x.trim())
+    .filter((seg) => {
+      const m = /^([^:]{1,20}):\s*(.*)$/.exec(seg);
+      return seg && !(m && (MEMO_HIDE.test(m[1].trim()) || !m[2].trim()));
+    })
+    .join(" · ");
+}
+const telHref = (p) => `tel:${String(p).replace(/[^\d+]/g, "")}`;
 
 // 별표한 거래가 맨 위, 그 안에서는 최근 접수 순
 const byStar = (a, b) => Boolean(b.starred_at) - Boolean(a.starred_at) || new Date(b.created_at) - new Date(a.created_at);
@@ -285,18 +312,20 @@ function filtered() {
     if (TAB === "open" && isDone(d)) return false;
     if (TAB === "unpaid" && !unpaid(d)) return false;
     if (TAB === "done" && !isDone(d)) return false;
+    if (TAB === "stale" && !staleDays(d)) return false;
     if (term && !`${d.org_name} ${d.contact_name}`.includes(term)) return false;
     return true;
   }).sort(byStar);
 }
 
 function renderDeals() {
-  const counts = { open: 0, unpaid: 0, done: 0, all: DEALS.length, ignored: 0 };
+  const counts = { open: 0, unpaid: 0, stale: 0, done: 0, all: DEALS.length, ignored: 0 };
   let unpaidSum = 0, unshipped = 0;
   for (const d of DEALS) {
     if (d.ignored_at) { counts.ignored++; continue; }
     if (isDone(d)) counts.done++;
     else counts.open++;
+    if (staleDays(d)) counts.stale++;
     if (unpaid(d)) {
       counts.unpaid++;
       unpaidSum += Math.max(0, d.total - d.paid_amount);
@@ -313,13 +342,29 @@ function renderDeals() {
     <div class="kpi"><div class="label">확정됐지만 아직 안 보낸 책</div><div class="value">${won(unshipped)}<small>권</small></div></div>`;
   const rows = filtered();
   $("#deals-empty").hidden = rows.length > 0;
-  $("#deal-rows").innerHTML = rows
-    .map(
-      (d) => `<tr data-id="${d.id}" class="${d.ignored_at ? "ignored" : ""}${d.starred_at ? " starred" : ""}">
-      <td class="c"><button type="button" class="row-star" data-star="${d.starred_at ? 0 : 1}" aria-pressed="${Boolean(d.starred_at)}" title="${d.starred_at ? `관심 기관 해제 (${esc(d.starred_by || "")} 표시)` : "관심 기관으로 맨 위에 올리기"}" aria-label="별표">${d.starred_at ? "★" : "☆"}</button></td>
+  // 같은 기관은 한 줄로 묶는다. 맨 위(별표·최근) 거래가 대표 줄이고, 나머지는 펼치면 아래에 보인다.
+  const groups = new Map();
+  for (const d of rows) {
+    if (!groups.has(d.org_id)) groups.set(d.org_id, []);
+    groups.get(d.org_id).push(d);
+  }
+  $("#deal-rows").innerHTML = [...groups.values()]
+    .map(([head, ...rest]) => {
+      const open = EXPANDED.has(head.org_id);
+      return dealRow(head, rest.length, open) + (open ? rest.map((d) => dealRow(d, -1)).join("") : "");
+    })
+    .join("");
+}
+
+function dealRow(d, more = 0, open = false) {
+  const stale = staleDays(d);
+  const zero = !d.total && qtySum(d) > 0;
+  const cls = [d.ignored_at && "ignored", d.starred_at && "starred", more < 0 && "child"].filter(Boolean).join(" ");
+  return `<tr data-id="${d.id}" class="${cls}">
+      <td class="c">${more < 0 ? "" : `<button type="button" class="row-star" data-star="${d.starred_at ? 0 : 1}" aria-pressed="${Boolean(d.starred_at)}" title="${d.starred_at ? `관심 기관 해제 (${esc(d.starred_by || "")} 표시)` : "관심 기관으로 맨 위에 올리기"}" aria-label="별표">${d.starred_at ? "★" : "☆"}</button>`}</td>
       <td>${ymd(d.created_at)}</td>
-      <td><span class="org-name">${esc(d.org_name)}</span>${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}</td>
-      <td>${esc(d.contact_name)}</td>
+      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${d.org_id}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건`}</button>` : ""}</td>
+      <td class="contact">${esc(d.contact_name)}${d.phone ? `<a href="${telHref(d.phone)}" class="tel">${esc(d.phone)}</a>` : ""}</td>
       <td class="num">${qtyText(d)}</td>
       <td class="num">${won(d.total)}</td>
       ${COLS.map(([k, label]) => {
@@ -327,16 +372,28 @@ function renderDeals() {
         const title = d.steps[k] ? `${fullDate(d.steps[k].at)} ${d.steps[k].by}` : label;
         return `<td class="c"><button class="tick" role="checkbox" aria-checked="${st}" data-step="${k}" title="${esc(title)}" aria-label="${label}">${st === "true" ? "✓" : st === "mixed" ? "–" : ""}</button></td>`;
       }).join("")}
-      <td class="memo">${esc(d.memo)}</td>
-      <td class="c"><button type="button" class="row-x" data-ignore="${d.ignored_at ? 0 : 1}" title="${d.ignored_at ? `되돌리기 (${esc(d.ignored_by || "")} 무시함)` : "무시 (취소선)"}" aria-label="${d.ignored_at ? "되돌리기" : "무시"}">${d.ignored_at ? "↺" : "✕"}</button></td></tr>`,
-    )
-    .join("");
+      <td class="memo" title="${esc(d.memo)}">${esc(memoSummary(d.memo))}</td>
+      <td class="c"><button type="button" class="row-x" data-ignore="${d.ignored_at ? 0 : 1}" title="${d.ignored_at ? `되돌리기 (${esc(d.ignored_by || "")} 무시함)` : "무시 (취소선)"}" aria-label="${d.ignored_at ? "되돌리기" : "무시"}">${d.ignored_at ? "↺" : "✕"}</button></td></tr>`;
+}
+
+// 체크·무시 직후 잠깐 '되돌리기'를 띄운다
+let toastTimer;
+function toast(text, undo) {
+  const t = $("#toast");
+  t.innerHTML = `<span>${esc(text)}</span>${undo ? '<button type="button" class="link">되돌리기</button>' : ""}`;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 6000);
+  if (undo) t.querySelector("button").onclick = () => { t.hidden = true; undo(); };
 }
 
 async function loadDeals() {
   const r = await api({ action: "list" });
   const j = await r.json().catch(() => ({}));
   if (r.ok) DEALS = j.deals;
+  // 견적서 화면 기관명 칸에서 고를 수 있게 (같은 이름이면 그 기관 거래에 연결되고 '견적'이 체크된다)
+  const dl = $("#org-list");
+  if (dl) dl.innerHTML = [...new Set(DEALS.filter((d) => !d.ignored_at).map((d) => d.org_name))].map((n) => `<option value="${esc(n)}">`).join("");
   renderDeals();
 }
 function replaceDeal(d) {
@@ -363,6 +420,14 @@ $("#deal-rows").addEventListener("click", (e) => {
   const tr = e.target.closest("tr");
   if (!tr) return;
   const id = Number(tr.dataset.id);
+  if (e.target.closest("a.tel")) return;
+  const grp = e.target.closest(".grp");
+  if (grp) {
+    e.stopPropagation();
+    const org = Number(grp.dataset.org);
+    EXPANDED.has(org) ? EXPANDED.delete(org) : EXPANDED.add(org);
+    return renderDeals();
+  }
   const star = e.target.closest(".row-star");
   if (star) {
     e.stopPropagation();
@@ -373,15 +438,18 @@ $("#deal-rows").addEventListener("click", (e) => {
   const x = e.target.closest(".row-x");
   if (x) {
     e.stopPropagation();
-    return api({ action: "ignore", id, value: x.dataset.ignore === "1" })
-      .then((r) => r.json())
-      .then((j) => j.deal && replaceDeal(j.deal));
+    const value = x.dataset.ignore === "1";
+    const setIgnore = (v) => api({ action: "ignore", id, value: v }).then((r) => r.json()).then((j) => j.deal && replaceDeal(j.deal));
+    return setIgnore(value).then(() => toast(value ? "무시 목록으로 옮겼습니다" : "되돌렸습니다", () => setIgnore(!value)));
   }
   const tick = e.target.closest(".tick");
   if (tick) {
     e.stopPropagation();
     const d = DEALS.find((x) => x.id === id);
-    return check(id, tick.dataset.step, stepState(d, tick.dataset.step) !== "true");
+    const step = tick.dataset.step;
+    const value = stepState(d, step) !== "true";
+    const label = [...COLS, ...DOCS].find(([k]) => k === step)?.[1] || "";
+    return check(id, step, value).then(() => toast(`${d.org_name} · ${label} ${value ? "체크" : "체크 해제"}`, () => check(id, step, !value)));
   }
   openDeal(DEALS.find((x) => x.id === id));
 });
@@ -437,7 +505,7 @@ function dealForm(d) {
     <div class="field"><label for="f-memo">이 거래 메모</label><textarea id="f-memo" class="textarea">${v(d?.memo)}</textarea></div>
     <div id="f-err" class="alert alert-err" hidden></div>
     <div class="row-actions"><button class="btn btn-primary">${d ? "저장" : "등록"}</button>
-      ${d ? `<button type="button" class="btn" id="f-pdf">견적서 PDF</button><button type="button" class="btn btn-danger" id="f-del" style="margin-left:auto">삭제</button>` : ""}</div>
+      ${d ? `<button type="button" class="btn" id="f-pdf">견적서 PDF</button><button type="button" class="btn" id="f-label">택배 라벨 인쇄</button><button type="button" class="btn btn-danger" id="f-del" style="margin-left:auto">삭제</button>` : ""}</div>
   </form>`;
 }
 function formValues() {
@@ -487,6 +555,15 @@ function openDeal(d, focusDocs) {
     });
     $("#open-org").addEventListener("click", () => openOrg(d.org_id));
     wireFiles(d);
+    $("#f-label").addEventListener("click", () => {
+      const addr = $("#f-addr").value.trim();
+      if (!addr) {
+        showErr($("#f-err"), "배송 주소를 먼저 적어 주세요. 적은 주소는 '저장'을 누르면 기관에 남아 다음에도 그대로 나옵니다.");
+        return $("#f-addr").focus();
+      }
+      showErr($("#f-err"), "");
+      printLabel({ org: d.org_name, address: addr, name: $("#f-contact").value.trim(), phone: $("#f-phone").value.trim() });
+    });
     $("#f-pdf").addEventListener("click", (e) =>
       download({ action: "quotePdf", dealId: d.id, org: d.org_name, name: $("#f-contact").value, quoteNo: d.quote_no || `D-${d.id}`, ...formValues() }, $("#f-err"), e.currentTarget),
     );
@@ -516,6 +593,29 @@ function openDeal(d, focusDocs) {
     openDeal(j.deal);
   });
 }
+// ── 택배 라벨: 보내는 곳은 고정, 받는 곳은 기관 주소. 숨은 프레임에서 바로 인쇄 창을 띄운다.
+const SENDER = { name: "상상력놀이터 출판사", address: "경기 고양시 일산동구 정발산로 39" };
+function printLabel(to) {
+  const box = (title, name, lines) => `<section><h2>${title}</h2><p class="name">${esc(name)}</p>${lines.filter(Boolean).map((l) => `<p>${esc(l)}</p>`).join("")}</section>`;
+  const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>택배 라벨</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>@page{size:A4;margin:14mm}body{font-family:"Pretendard Variable",sans-serif;margin:0;color:#000}
+section{border:2px solid #000;border-radius:6px;padding:8mm 10mm;margin-bottom:10mm}
+h2{margin:0 0 4mm;font-size:13pt;font-weight:700;letter-spacing:.1em}
+p{margin:0 0 2mm;font-size:18pt;line-height:1.4}.name{font-size:24pt;font-weight:800}
+.to{border-width:3px}.to p{font-size:22pt}.to .name{font-size:30pt}</style></head><body>
+${box("보내는 곳", SENDER.name, [SENDER.address])}
+${box("받는 곳", to.org, [to.address, [to.name && `${to.name} 님`, to.phone].filter(Boolean).join("  ")]).replace("<section>", '<section class="to">')}
+</body></html>`;
+  const f = Object.assign(document.createElement("iframe"), { style: "position:fixed;width:0;height:0;border:0;right:0;bottom:0" });
+  document.body.append(f);
+  f.contentDocument.open();
+  f.contentDocument.write(html);
+  f.contentDocument.close();
+  const go = () => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 60000); };
+  f.contentDocument.fonts ? f.contentDocument.fonts.ready.then(() => setTimeout(go, 150)) : setTimeout(go, 500);
+}
+
 // 삭제 확인은 브라우저 대화상자 대신 버튼을 한 번 더 누르게 한다
 function confirmDelete(d) {
   const b = $("#f-del");
