@@ -135,3 +135,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .login-logo{width:100%;max-width:280px;height:auto}
 @media (max-width:900px){.brand img{max-width:110px}}
 #f-memo{min-height:200px}
+.deals tr.ignored td{color:var(--ink-3)}
+.deals tr.ignored td:not(.c){text-decoration:line-through}
+.deals tr.ignored .tick{opacity:.35}
+.row-x{all:unset;cursor:pointer;width:28px;height:28px;display:inline-grid;place-items:center;border-radius:6px;color:var(--ink-3);font-size:13px}
+.row-x:hover{background:var(--accent-soft);color:var(--ink)}

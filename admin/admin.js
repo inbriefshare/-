@@ -259,6 +259,8 @@ const qtyText = (d) => ["v1", "v2", "v3"].map((k) => d.qty?.[k] || 0).join("·")
 function filtered() {
   const term = $("#search").value.trim();
   return DEALS.filter((d) => {
+    if (TAB === "ignored") { if (!d.ignored_at) return false; }
+    else if (d.ignored_at && TAB !== "all") return false;
     if (TAB === "open" && isDone(d)) return false;
     if (TAB === "unpaid" && !unpaid(d)) return false;
     if (TAB === "done" && !isDone(d)) return false;
@@ -268,9 +270,10 @@ function filtered() {
 }
 
 function renderDeals() {
-  const counts = { open: 0, unpaid: 0, done: 0, all: DEALS.length };
+  const counts = { open: 0, unpaid: 0, done: 0, all: DEALS.length, ignored: 0 };
   let unpaidSum = 0, unshipped = 0;
   for (const d of DEALS) {
+    if (d.ignored_at) { counts.ignored++; continue; }
     if (isDone(d)) counts.done++;
     else counts.open++;
     if (unpaid(d)) {
@@ -291,7 +294,7 @@ function renderDeals() {
   $("#deals-empty").hidden = rows.length > 0;
   $("#deal-rows").innerHTML = rows
     .map(
-      (d) => `<tr data-id="${d.id}">
+      (d) => `<tr data-id="${d.id}" class="${d.ignored_at ? "ignored" : ""}">
       <td>${ymd(d.created_at)}</td>
       <td><span class="org-name">${esc(d.org_name)}</span>${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}</td>
       <td>${esc(d.contact_name)}</td>
@@ -302,7 +305,8 @@ function renderDeals() {
         const title = k === "docs" ? "거래명세표·계산서·이수증" : d.steps[k] ? `${fullDate(d.steps[k].at)} ${d.steps[k].by}` : label;
         return `<td class="c"><button class="tick" role="checkbox" aria-checked="${st}" data-step="${k}" title="${esc(title)}" aria-label="${label}">${st === "true" ? "✓" : st === "mixed" ? "–" : ""}</button></td>`;
       }).join("")}
-      <td class="memo">${esc(d.memo)}</td></tr>`,
+      <td class="memo">${esc(d.memo)}</td>
+      <td class="c"><button type="button" class="row-x" data-ignore="${d.ignored_at ? 0 : 1}" title="${d.ignored_at ? `되돌리기 (${esc(d.ignored_by || "")} 무시함)` : "무시 (취소선)"}" aria-label="${d.ignored_at ? "되돌리기" : "무시"}">${d.ignored_at ? "↺" : "✕"}</button></td></tr>`,
     )
     .join("");
 }
@@ -337,6 +341,13 @@ $("#deal-rows").addEventListener("click", (e) => {
   const tr = e.target.closest("tr");
   if (!tr) return;
   const id = Number(tr.dataset.id);
+  const x = e.target.closest(".row-x");
+  if (x) {
+    e.stopPropagation();
+    return api({ action: "ignore", id, value: x.dataset.ignore === "1" })
+      .then((r) => r.json())
+      .then((j) => j.deal && replaceDeal(j.deal));
+  }
   const tick = e.target.closest(".tick");
   if (tick) {
     e.stopPropagation();

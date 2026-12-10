@@ -77,6 +77,8 @@ create table if not exists companies (
   updated_at timestamptz not null default now()
 );
 alter table deals add column if not exists company_id int references companies(id);
+alter table deals add column if not exists ignored_at timestamptz;
+alter table deals add column if not exists ignored_by text;
 create index if not exists deals_created on deals(created_at desc);
 create table if not exists deal_files (
   id serial primary key,
