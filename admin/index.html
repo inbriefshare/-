@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#1c2234">
+<title>워크북 운영</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+<div id="loading" class="login-main" style="min-height:100dvh">불러오는 중…</div>
+
+<!-- 로그인 -->
+<div id="login" class="login" hidden>
+  <section class="login-side">
+    <div><b>도서출판 상상력놀이터</b></div>
+    <div><h1>안전워크북 운영</h1><p>문의부터 발송·입금까지 한 화면에서 관리합니다.</p></div>
+    <span class="hint" style="color:var(--rail-ink-2)">사내 전용</span>
+  </section>
+  <main class="login-main">
+    <form id="login-form" class="login-card">
+      <h2>로그인</h2>
+      <div class="field"><label for="login-name">이름</label><input id="login-name" class="input" autocomplete="name" required placeholder="체크 기록에 남을 이름"></div>
+      <div class="field"><label for="login-pass">팀 비밀번호</label><input id="login-pass" type="password" class="input" autocomplete="current-password" required></div>
+      <div id="login-err" class="alert alert-err" hidden></div>
+      <button class="btn btn-primary btn-block">로그인</button>
+      <p class="hint" style="margin:0">로그인 상태는 이 기기에서 30일 동안 유지됩니다.</p>
+    </form>
+  </main>
+</div>
+
+<!-- 앱 -->
+<div id="app" class="app" hidden>
+  <aside class="rail">
+    <div class="brand">워크북 운영<small>상상력놀이터</small></div>
+    <nav class="nav">
+      <button data-view="deals" aria-current="page">거래 목록</button>
+      <button data-view="quote">견적서 만들기</button>
+    </nav>
+    <div class="rail-foot"><span id="me"></span><button id="logout">로그아웃</button></div>
+  </aside>
+  <div class="main">
+    <header class="topbar"><h1 id="title">거래 목록</h1></header>
+
+    <div class="page" data-page="deals">
+      <div id="db-missing" class="alert alert-info" hidden>DB가 아직 연결되지 않아 거래 목록을 쓸 수 없습니다. 견적서 만들기는 바로 쓸 수 있습니다.</div>
+      <div id="deals-wrap">
+        <div class="kpis panel" id="kpis"></div>
+        <section class="panel">
+          <div class="toolbar">
+            <div class="seg" id="tabs">
+              <button type="button" data-tab="open" aria-pressed="true">진행 중 <span class="count"></span></button>
+              <button type="button" data-tab="unpaid" aria-pressed="false">입금 대기 <span class="count"></span></button>
+              <button type="button" data-tab="done" aria-pressed="false">완료 <span class="count"></span></button>
+              <button type="button" data-tab="all" aria-pressed="false">전체 <span class="count"></span></button>
+            </div>
+            <input id="search" class="input search" type="search" placeholder="기관·담당자 검색">
+            <span class="grow"></span>
+            <button type="button" class="btn btn-primary" id="new-deal">+ 새 기관</button>
+          </div>
+          <div class="table-wrap">
+            <table class="table deals">
+              <thead><tr>
+                <th>접수일</th><th>기관</th><th>담당자</th><th class="num">1·2·3권</th><th class="num">금액</th>
+                <th class="c">견적</th><th class="c">확정</th><th class="c">인쇄</th><th class="c">발송</th><th class="c">입금</th><th class="c">서류</th><th>메모</th>
+              </tr></thead>
+              <tbody id="deal-rows"></tbody>
+            </table>
+          </div>
+          <div class="empty" id="deals-empty" hidden>해당하는 거래가 없습니다.</div>
+        </section>
+        <p class="hint" style="margin:12px 0 0;text-align:right"><button type="button" class="link" id="import-sheet">기존 구글 시트 가져오기</button></p>
+      </div>
+    </div>
+
+    <div class="page" data-page="quote" hidden>
+      <form id="quote-form" class="split">
+        <section class="panel">
+          <div class="panel-head"><h2>견적 내용</h2><span class="hint">정가가 기본값이고, 바꾸고 싶은 칸만 고치면 됩니다.</span></div>
+          <div class="panel-body grid">
+            <div class="field" id="q-company-wrap"><label>청구 업체 <button type="button" class="link" id="edit-companies" style="margin-left:8px;font-size:12px">업체 정보 관리</button></label><div class="seg" id="q-company"></div></div>
+            <div class="grid two">
+              <div class="field"><label for="q-org">기관명</label><input id="q-org" class="input" required></div>
+              <div class="field"><label for="q-name">담당자</label><input id="q-name" class="input"></div>
+            </div>
+            <table class="table">
+              <thead><tr><th>도서</th><th class="num" style="width:120px">권수</th><th class="num" style="width:140px">단가(원)</th><th class="num" style="width:140px">금액</th></tr></thead>
+              <tbody id="q-lines"></tbody>
+            </table>
+            <div class="grid three">
+              <div class="field"><label for="q-discount">할인율(%)</label><input id="q-discount" class="input num" type="number" min="0" max="100" step="0.1" value="0"></div>
+              <div class="field"><label for="q-ship">택배비(원)</label><input id="q-ship" class="input num" type="number" min="0" step="1" placeholder="자동"><span class="hint" id="q-ship-hint"></span></div>
+              <div class="field"><label for="q-no">견적번호</label><input id="q-no" class="input" placeholder="비우면 자동"></div>
+            </div>
+          </div>
+        </section>
+        <aside class="panel">
+          <div class="panel-head"><h2>합계</h2></div>
+          <div class="panel-body grid">
+            <dl class="facts" id="q-facts"></dl>
+            <div id="q-err" class="alert alert-err" hidden></div>
+            <button class="btn btn-primary btn-block" id="q-download">견적서 PDF 내려받기</button>
+            <p class="hint" style="margin:0" id="q-tax-hint">할인은 도서 금액에만 적용됩니다.</p>
+          </div>
+        </aside>
+      </form>
+    </div>
+
+  </div>
+</div>
+<!-- 오른쪽 상세 창 -->
+<div class="sheet-scrim" id="scrim" hidden></div>
+<aside class="sheet" id="sheet" hidden aria-modal="true" role="dialog">
+  <div class="sheet-head"><div><div class="hint" id="sheet-kicker"></div><h2 id="sheet-title"></h2></div><button type="button" class="sheet-close" id="sheet-close" aria-label="닫기">✕</button></div>
+  <div class="sheet-body" id="sheet-body"></div>
+</aside>
+<script src="/admin/admin.js" defer></script>
+</body>
+</html>

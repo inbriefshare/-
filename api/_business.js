@@ -67,3 +67,54 @@ export function computeQuote(qty) {
     total: itemsTotal + shipping,
   };
 }
+
+// 관리자 화면용 견적 계산: 권수·단가·할인율·택배비를 직접 정한다.
+// company를 주면 그 업체의 기본 단가·택배 규칙·부가세·절사 규칙을 쓴다 (없으면 위의 인브리프 규칙).
+// prices를 비우면 기본 단가, shipping을 비우면 규칙으로 계산한 택배비를 쓴다.
+// 할인은 도서 금액에만 적용하고 원 단위 이하는 버린다.
+export function computeCustomQuote({ qty, prices, discountRate, shipping, company } = {}) {
+  const base = computeQuote(qty);
+  const rule = company?.rules || {};
+  for (const l of base.lines) {
+    let p = prices?.[l.id];
+    if (p === undefined || p === null || p === "") p = rule.prices?.[l.id];
+    if (p !== undefined && p !== null && p !== "") {
+      const n = Number(p);
+      if (!Number.isInteger(n) || n < 0 || n > 1000000) throw new Error(`invalid price for ${l.id}`);
+      l.unitPrice = n;
+      l.amount = n * l.qty;
+    }
+  }
+  const itemsTotal = base.lines.reduce((s, l) => s + l.amount, 0);
+  const rate = Number(discountRate) || 0;
+  if (rate < 0 || rate > 100) throw new Error("invalid discount rate");
+  const discount = Math.floor((itemsTotal * rate) / 100);
+  const perBox = rule.shipPerBox ?? RULES.shippingFee;
+  const freeMin = rule.freeShipMinQty ?? RULES.freeShippingMinQty;
+  const suggested = base.totalQty === 0 ? 0 : freeMin > 0 && base.totalQty >= freeMin ? 0 : base.boxes * perBox;
+  let ship = suggested;
+  if (shipping !== undefined && shipping !== null && shipping !== "") {
+    ship = Number(shipping);
+    if (!Number.isInteger(ship) || ship < 0 || ship > 10000000) throw new Error("invalid shipping");
+  }
+  const supply = itemsTotal - discount + ship;
+  const vatRate = Number(rule.vatRate) || 0;
+  const vat = Math.floor((supply * vatRate) / 100);
+  const roundTo = Number(rule.roundDownTo) || 0;
+  const gross = supply + vat;
+  const total = roundTo > 1 ? Math.floor(gross / roundTo) * roundTo : gross;
+  return {
+    ...base,
+    itemsTotal,
+    discountRate: rate,
+    discount,
+    suggestedShipping: suggested,
+    shipping: ship,
+    shipPerBox: perBox,
+    supply,
+    vatRate,
+    vat,
+    roundAdj: gross - total,
+    total,
+  };
+}
