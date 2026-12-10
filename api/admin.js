@@ -7,8 +7,8 @@ import { buildQuotePdf, buildSimpleQuotePdf } from "./_quotePdf.js";
 import { checkPasscode, currentUser, loginCookie, logoutCookie } from "./_auth.js";
 import { dbConfigured, q, upsertOrg } from "./_db.js";
 
-// 거래 줄의 체크 칸. 서류는 세 가지를 모두 체크해야 끝난다.
-export const STEPS = ["quote", "confirm", "print", "ship", "paid", "doc_statement", "doc_invoice", "doc_cert"];
+// 거래 줄의 체크 칸. "done"(완료)을 체크하면 다른 칸과 상관없이 끝난 거래로 본다.
+export const STEPS = ["quote", "confirm", "print", "ship", "paid", "doc_statement", "doc_invoice", "doc_cert", "done"];
 
 const DEAL_SQL = `select d.*, c.code as company_code, c.name as company_name, o.name as org_name, o.address as org_address, o.invoice_email as org_invoice_email,
   (select count(*) from org_notes n where n.org_id = o.id)::int as note_count,
@@ -138,10 +138,34 @@ export default async function handler(req, res) {
     if (!customer.org) return res.status(400).json({ ok: false, message: "기관명을 적어 주세요." });
     if (company.layout === "simple" && !company.reg_no) return res.status(400).json({ ok: false, message: "청구 업체 옆 '업체 정보 관리'에서 이 업체의 사업자 정보를 먼저 등록해 주세요." });
     const pdf = await renderQuote({ company, quoteNo, customer, quote });
+    let dealId = Number(body.dealId) || 0;
+    if (dbConfigured()) {
+      // 견적서를 만들면 그 기관의 진행 중 거래에 연결하고 '견적' 칸을 체크한다 (이미 체크돼 있으면 그대로)
+      try {
+        if (!dealId) {
+          const r = await q(
+            `select d.id from deals d join orgs o on o.id = d.org_id where o.name = $1 and d.ignored_at is null and not (d.steps ? 'done') order by d.created_at desc limit 1`,
+            [customer.org.replace(/\s+/g, " ").trim()],
+          );
+          dealId = r.rows[0]?.id || 0;
+        }
+        if (dealId) {
+          const mark = JSON.stringify({ at: new Date().toISOString(), by: user.name });
+          await q(`update deals set steps = jsonb_set(steps, '{quote}', $2::jsonb), updated_at = now() where id = $1 and not (steps ? 'quote')`, [dealId, mark]);
+        }
+      } catch (e) {
+        console.error("quote link", e.message);
+      }
+      // 견적서 제작 이력: 만든 PDF를 그대로 남겨 나중에 같은 파일을 다시 받을 수 있게 한다
+      await q(
+        `insert into quote_log (quote_no, company_name, org, contact, qty, total, deal_id, pdf, created_by) values ($1,$2,$3,$4,$5,$6,(select id from deals where id = $7),$8,$9)`,
+        [quoteNo, company.name || "인브리프", customer.org, customer.name, JSON.stringify(Object.fromEntries(quote.lines.map((l) => [l.id, l.qty]))), quote.total, dealId, pdf, user.name],
+      ).catch((e) => console.error("quote_log", e.message));
+    }
     return sendPdf(res, pdf, fileSafe(`견적서_${company.name || "인브리프"}_${customer.org}_${quoteNo}.pdf`));
   }
 
-  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore"].includes(body.action)) {
+  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore", "star", "quoteLog", "quoteLogPdf"].includes(body.action)) {
     if (!dbConfigured()) return res.status(503).json({ ok: false, message: "DB가 아직 연결되지 않았습니다." });
     try {
       return await dataAction(body, user, res);
@@ -155,10 +179,58 @@ export default async function handler(req, res) {
   return res.status(400).json({ ok: false, message: "invalid action" });
 }
 
+// 예전 시트에서 가져온 거래 정리 (인스턴스마다 한 번, 빈 칸만 채운다)
+// - 권수는 있는데 금액이 0원인 거래: 정가 규칙으로 금액 계산
+// - 담당자·연락처·이메일이 비어 있으면 메모 원문("담당자 이름 및 직책: 홍길동/010-…")에서 채움
+let tidied = false;
+const PHONE = /0\d{1,2}[-.\s]?\d{3,4}[-.\s]?\d{4}/;
+const EMAIL = /[\w.+-]+@[\w-]+(\.[\w-]+)+/;
+export function memoFacts(memo) {
+  const out = {};
+  for (const seg of String(memo || "").split(/\n| · /)) {
+    const m = /^([^:]{1,20}):\s*(.*)$/.exec(seg.trim());
+    const key = m ? m[1].trim() : "";
+    const val = m ? m[2].trim() : seg.trim();
+    if (!out.phone && PHONE.test(val)) out.phone = PHONE.exec(val)[0];
+    if (!out.email && EMAIL.test(val)) out.email = EMAIL.exec(val)[0];
+    if (!out.name && /담당자 이름|성함|담당자명/.test(key)) {
+      const n = val.split(/[\/,(·]/)[0].replace(PHONE, "").trim();
+      if (/^[가-힣]{2,5}(\s?[가-힣]{1,6})?$/.test(n)) out.name = n;
+    }
+  }
+  return out;
+}
+async function tidy() {
+  if (tidied) return;
+  tidied = true;
+  try {
+    const r = await q(`select d.id, d.qty, d.prices, d.discount_rate, d.shipping, d.total, d.memo, d.contact_name, d.phone, d.email, d.company_id from deals d where (d.total = 0 and d.qty <> '{}') or ((d.contact_name = '' or d.phone = '' or d.email = '') and d.memo <> '')`);
+    for (const d of r.rows) {
+      let total = d.total;
+      const n = ["v1", "v2", "v3"].reduce((s, k) => s + (Number(d.qty?.[k]) || 0), 0);
+      if (!total && n) {
+        const company = await getCompany(d.company_id);
+        total = computeCustomQuote({ qty: d.qty, prices: d.prices, discountRate: d.discount_rate, shipping: d.shipping ?? "", company }).total;
+      }
+      const f = memoFacts(d.memo);
+      const name = d.contact_name || f.name || "";
+      const phone = d.phone || f.phone || "";
+      const email = d.email || f.email || "";
+      if (total !== d.total || name !== d.contact_name || phone !== d.phone || email !== d.email) {
+        await q(`update deals set total = $2, contact_name = $3, phone = $4, email = $5 where id = $1`, [d.id, total, name, phone, email]);
+      }
+    }
+  } catch (e) {
+    tidied = false;
+    console.error("tidy", e.message);
+  }
+}
+
 async function dataAction(body, user, res) {
   const id = Number(body.id) || 0;
   switch (body.action) {
     case "list": {
+      await tidy();
       const r = await q(`${DEAL_SQL} order by d.created_at desc limit 2000`);
       return res.status(200).json({ ok: true, deals: r.rows });
     }
@@ -252,6 +324,22 @@ async function dataAction(body, user, res) {
       await q(`update deals set ignored_at = case when $2 then now() else null end, ignored_by = case when $2 then $3 else null end, updated_at = now() where id = $1`, [id, Boolean(body.value), user.name]);
       const d = await q(`${DEAL_SQL} where d.id = $1`, [id]);
       return res.status(200).json({ ok: true, deal: d.rows[0] });
+    }
+    // 별표(관심 기관): 목록 맨 위에 올린다
+    case "star": {
+      await q(`update deals set starred_at = case when $2 then now() else null end, starred_by = case when $2 then $3 else null end where id = $1`, [id, Boolean(body.value), user.name]);
+      const d = await q(`${DEAL_SQL} where d.id = $1`, [id]);
+      return res.status(200).json({ ok: true, deal: d.rows[0] });
+    }
+    case "quoteLog": {
+      const r = await q(`select id, quote_no, company_name, org, contact, qty, total, deal_id, created_by, created_at, pdf is not null as has_pdf from quote_log order by created_at desc limit 100`);
+      return res.status(200).json({ ok: true, log: r.rows });
+    }
+    case "quoteLogPdf": {
+      const r = await q(`select quote_no, company_name, org, pdf from quote_log where id = $1`, [id]);
+      const l = r.rows[0];
+      if (!l?.pdf) return res.status(404).json({ ok: false, message: "파일이 없습니다." });
+      return sendPdf(res, l.pdf, fileSafe(`견적서_${l.company_name}_${l.org}_${l.quote_no}.pdf`));
     }
     case "deleteDeal": {
       await q(`delete from deals where id = $1`, [id]);

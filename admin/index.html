@@ -53,6 +53,7 @@
             <div class="seg" id="tabs">
               <button type="button" data-tab="open" aria-pressed="true">진행 중 <span class="count"></span></button>
               <button type="button" data-tab="unpaid" aria-pressed="false">입금 대기 <span class="count"></span></button>
+              <button type="button" data-tab="stale" aria-pressed="false" title="견적만 보내고 7~60일 동안 확정 소식이 없는 거래">연락 필요 <span class="count"></span></button>
               <button type="button" data-tab="done" aria-pressed="false">완료 <span class="count"></span></button>
               <button type="button" data-tab="all" aria-pressed="false">전체 <span class="count"></span></button>
               <button type="button" data-tab="ignored" aria-pressed="false">무시 <span class="count"></span></button>
@@ -64,8 +65,8 @@
           <div class="table-wrap">
             <table class="table deals">
               <thead><tr>
-                <th>접수일</th><th>기관</th><th>담당자</th><th class="num">1·2·3권</th><th class="num">금액</th>
-                <th class="c">견적</th><th class="c">확정</th><th class="c">인쇄</th><th class="c">발송</th><th class="c">입금</th><th class="c">서류</th><th>메모</th><th class="c" style="width:48px"></th>
+                <th class="c" style="width:36px" aria-label="별표"></th><th>접수일</th><th>기관</th><th>담당자·연락처</th><th class="num">1·2·3권</th><th class="num">금액</th>
+                <th class="c">견적</th><th class="c">확정</th><th class="c">인쇄</th><th class="c">발송</th><th class="c">입금</th><th class="c">완료</th><th>메모</th><th class="c" style="width:48px"></th>
               </tr></thead>
               <tbody id="deal-rows"></tbody>
             </table>
@@ -83,7 +84,7 @@
           <div class="panel-body grid">
             <div class="field" id="q-company-wrap"><label>청구 업체 <button type="button" class="link" id="edit-companies" style="margin-left:8px;font-size:12px">업체 정보 관리</button></label><div class="seg" id="q-company"></div></div>
             <div class="grid two">
-              <div class="field"><label for="q-org">기관명</label><input id="q-org" class="input" required></div>
+              <div class="field"><label for="q-org">기관명</label><input id="q-org" class="input" required list="org-list" autocomplete="off" placeholder="목록에 있는 기관을 고르면 그 거래에 '견적'이 체크됩니다"><datalist id="org-list"></datalist></div>
               <div class="field"><label for="q-name">담당자</label><input id="q-name" class="input"></div>
             </div>
             <table class="table">
@@ -107,6 +108,17 @@
           </div>
         </aside>
       </form>
+      <section class="panel" style="margin-top:16px">
+        <div class="panel-head"><h2>견적서 제작 이력</h2><span class="hint">여기서 만들었거나 거래 창에서 뽑은 견적서가 모두 남습니다. 누르면 그때 파일 그대로 다시 받습니다.</span></div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>만든 때</th><th>기관</th><th>담당자</th><th class="num">1·2·3권</th><th class="num">합계</th><th>견적번호</th><th>만든 사람</th><th class="c"></th></tr></thead>
+            <tbody id="qlog-rows"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="qlog-empty" hidden>아직 만든 견적서가 없습니다.</div>
+        <div id="qlog-err" class="alert alert-err" hidden style="margin:12px"></div>
+      </section>
     </div>
 
   </div>
@@ -117,6 +129,7 @@
   <div class="sheet-head"><div><div class="hint" id="sheet-kicker"></div><h2 id="sheet-title"></h2></div><button type="button" class="sheet-close" id="sheet-close" aria-label="닫기">✕</button></div>
   <div class="sheet-body" id="sheet-body"></div>
 </aside>
+<div class="toast" id="toast" hidden role="status"></div>
 <script src="/admin/admin.js" defer></script>
 </body>
 </html>
