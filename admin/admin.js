@@ -359,11 +359,12 @@ function renderDeals() {
 function dealRow(d, more = 0, open = false) {
   const stale = staleDays(d);
   const zero = !d.total && qtySum(d) > 0;
-  const cls = [d.ignored_at && "ignored", d.starred_at && "starred", more < 0 && "child"].filter(Boolean).join(" ");
+  const fresh = isFresh(d);
+  const cls = [d.ignored_at && "ignored", d.starred_at && "starred", fresh && "fresh", more < 0 && "child"].filter(Boolean).join(" ");
   return `<tr data-id="${d.id}" class="${cls}">
       <td class="c">${more < 0 ? "" : `<button type="button" class="row-star" data-star="${d.starred_at ? 0 : 1}" aria-pressed="${Boolean(d.starred_at)}" title="${d.starred_at ? `관심 기관 해제 (${esc(d.starred_by || "")} 표시)` : "관심 기관으로 맨 위에 올리기"}" aria-label="별표">${d.starred_at ? "★" : "☆"}</button>`}</td>
       <td>${ymd(d.created_at)}</td>
-      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${d.org_id}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건`}</button>` : ""}</td>
+      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${d.org_id}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건`}</button>` : ""}</td>
       <td class="contact">${esc(d.contact_name)}${d.phone ? `<a href="${telHref(d.phone)}" class="tel">${esc(d.phone)}</a>` : ""}</td>
       <td class="num">${qtyText(d)}</td>
       <td class="num">${won(d.total)}</td>
@@ -387,10 +388,18 @@ function toast(text, undo) {
   if (undo) t.querySelector("button").onclick = () => { t.hidden = true; undo(); };
 }
 
-async function loadDeals() {
+// 들어온 지 하루가 안 된 거래는 색을 달리한다
+const isFresh = (d) => !d.ignored_at && Date.now() - new Date(d.created_at) < 864e5;
+
+async function loadDeals(quiet) {
   const r = await api({ action: "list" });
   const j = await r.json().catch(() => ({}));
-  if (r.ok) DEALS = j.deals;
+  if (!r.ok) return quiet ? undefined : renderDeals();
+  // 화면을 켜 둔 사이 챗봇으로 새 견적 문의가 들어오면 알려 준다
+  const known = new Set(DEALS.map((d) => d.id));
+  const added = quiet && DEALS.length ? j.deals.filter((d) => !known.has(d.id)) : [];
+  DEALS = j.deals;
+  if (added.length) toast(`새 견적 문의 ${added.length}건: ${added.map((d) => d.org_name).join(", ")}`);
   // 견적서 화면 기관명 칸에서 고를 수 있게 (같은 이름이면 그 기관 거래에 연결되고 '견적'이 체크된다)
   const dl = $("#org-list");
   if (dl) dl.innerHTML = [...new Set(DEALS.filter((d) => !d.ignored_at).map((d) => d.org_name))].map((n) => `<option value="${esc(n)}">`).join("");
@@ -404,7 +413,15 @@ function replaceDeal(d) {
 }
 // 누르는 즉시 화면에 반영하고(서버는 서울, DB는 싱가포르라 응답까지 0.2초 남짓 걸린다) 저장은 뒤에서 한다.
 // 저장이 실패하면 원래대로 되돌리고 알린다.
+let INFLIGHT = 0;
 async function optimistic(id, change, body) {
+  INFLIGHT++;
+  try { return await optimisticRun(id, change, body); } finally { INFLIGHT--; }
+}
+// 1분마다, 그리고 다른 창에 있다가 돌아올 때 목록을 새로 받아 온다 (저장 중인 체크가 있으면 다음 차례로 미룬다)
+setInterval(() => { if (!document.hidden && !INFLIGHT && !$("#app").hidden) loadDeals(true); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !INFLIGHT && !$("#app").hidden && DEALS.length) loadDeals(true); });
+async function optimisticRun(id, change, body) {
   const before = DEALS.find((x) => x.id === id);
   if (!before) return;
   const local = { ...before, steps: { ...before.steps } };

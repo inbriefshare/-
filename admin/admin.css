@@ -163,3 +163,6 @@ button,input,select,textarea{font:inherit;color:inherit}
 .file-drop{border:1.5px dashed transparent;border-radius:var(--radius);padding:8px;margin:-8px;transition:background .12s,border-color .12s}
 .file-drop.over{border-color:var(--accent);background:var(--accent-soft)}
 .file-drop-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px}
+.deals tr.fresh td{background:#eef6ff}
+.deals tr.fresh td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+.src.new{color:#fff;background:var(--accent)}
