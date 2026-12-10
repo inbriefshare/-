@@ -573,8 +573,8 @@ function openDeal(d, focusDocs) {
           return `<label class="step"><button type="button" class="tick" role="checkbox" aria-checked="${s ? "true" : "false"}" data-step="${k}">${s ? "✓" : ""}</button><span>${label}<small>${s ? `${fullDate(s.at)} · ${esc(s.by)}` : "&nbsp;"}</small></span></label>`;
         })
         .join("")}</div></div>
-      <div><p class="section-title">파일 <span class="hint">통장사본·계약서·받은 서류 등, 한 파일 3MB까지</span></p><ul class="files" id="files"><li class="hint">불러오는 중…</li></ul>
-        <label class="btn" style="margin-top:8px">파일 올리기<input type="file" id="file-input" multiple hidden></label><div id="file-err" class="alert alert-err" hidden style="margin-top:8px"></div></div>
+      <div class="file-drop" id="file-drop"><p class="section-title">파일 <span class="hint">통장사본·계약서·받은 서류 등, 한 파일 3MB까지</span></p><ul class="files" id="files"><li class="hint">불러오는 중…</li></ul>
+        <div class="file-drop-row"><label class="btn">파일 올리기<input type="file" id="file-input" multiple hidden></label><span class="hint">또는 여기로 파일을 끌어다 놓으세요</span><span class="hint" id="file-status"></span></div><div id="file-err" class="alert alert-err" hidden style="margin-top:8px"></div></div>
       <div><p class="section-title">기관 <button type="button" class="link" id="open-org">메모·지난 거래 보기${d.note_count ? ` (${d.note_count})` : ""}</button></p></div>`
     : "";
   openSheet(d ? `${{ chatbot: "챗봇 접수", sheet: "챗봇 접수(시트에서 가져옴)", sheet_demand: "수요 문의 시트에서 가져옴" }[d.source] || "직접 등록"} · ${fullDate(d.created_at)}${d.quote_no ? " · " + d.quote_no : ""}` : "새 기관 등록", d ? d.org_name : "새 거래", steps + dealForm(d));
@@ -636,6 +636,9 @@ function openDeal(d, focusDocs) {
     openDeal(j.deal);
   });
 }
+// 파일을 끌어다 놓을 곳이 아닌 데 떨어뜨려도 브라우저가 그 파일을 열어 화면을 떠나지 않게 막는다
+for (const ev of ["dragover", "drop"]) window.addEventListener(ev, (e) => { if (e.dataTransfer?.types?.includes("Files") && !e.target.closest?.("#file-drop")) e.preventDefault(); });
+
 // ── 택배 라벨: 보내는 곳은 고정, 받는 곳은 기관 주소. 숨은 프레임에서 바로 인쇄 창을 띄운다.
 const SENDER = { name: "상상력놀이터 출판사", address: "경기 고양시 일산동구 정발산로 39", tel: "010-8260-3318" };
 function printLabel(to) {
@@ -865,13 +868,15 @@ async function wireFiles(d) {
       renderFiles(d, (await r2.json().catch(() => ({}))).files || []);
     }
   });
-  $("#file-input").addEventListener("change", async (e) => {
+  async function upload(files) {
     showErr(err, "");
-    for (const file of e.target.files) {
+    const status = $("#file-status");
+    for (const file of files) {
       if (file.size > 3 * 1024 * 1024) {
         showErr(err, `${file.name}: 3MB 이하 파일만 올릴 수 있습니다.`);
         continue;
       }
+      if (status) status.textContent = `${file.name} 올리는 중…`;
       const data = await new Promise((ok, no) => {
         const fr = new FileReader();
         fr.onload = () => ok(String(fr.result).split(",")[1] || "");
@@ -881,8 +886,28 @@ async function wireFiles(d) {
       const r3 = await api({ action: "uploadFile", dealId: d.id, name: file.name, mime: file.type, data });
       const j3 = await r3.json().catch(() => ({}));
       if (!r3.ok) showErr(err, `${file.name}: ${j3.message || "올리지 못했습니다."}`);
-      else renderFiles(d, j3.files || []);
+      else {
+        renderFiles(d, j3.files || []);
+        const cur = DEALS.find((x) => x.id === d.id);
+        if (cur) replaceDeal({ ...cur, file_count: (j3.files || []).length });
+      }
     }
+    if (status) status.textContent = "";
+  }
+  $("#file-input").addEventListener("change", async (e) => {
+    await upload([...e.target.files]);
     e.target.value = "";
+  });
+  // 끌어다 놓기: 파일 칸 위로 가져오면 테두리가 바뀌고, 놓으면 바로 올라간다
+  const zone = $("#file-drop");
+  let depth = 0;
+  zone.addEventListener("dragenter", (e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); depth++; zone.classList.add("over"); } });
+  zone.addEventListener("dragover", (e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
+  zone.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; zone.classList.remove("over"); } });
+  zone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    depth = 0;
+    zone.classList.remove("over");
+    if (e.dataTransfer?.files?.length) upload([...e.dataTransfer.files]);
   });
 }
