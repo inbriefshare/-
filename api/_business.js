@@ -67,3 +67,37 @@ export function computeQuote(qty) {
     total: itemsTotal + shipping,
   };
 }
+
+// 관리자 화면용 견적 계산: 권수·단가·할인율·택배비를 직접 정한다.
+// prices를 비우면 정가, shipping을 비우면 위 규칙으로 계산한 택배비를 쓴다.
+// 할인은 도서 금액에만 적용하고 원 단위 이하는 버린다.
+export function computeCustomQuote({ qty, prices, discountRate, shipping } = {}) {
+  const base = computeQuote(qty);
+  for (const l of base.lines) {
+    const p = prices?.[l.id];
+    if (p !== undefined && p !== null && p !== "") {
+      const n = Number(p);
+      if (!Number.isInteger(n) || n < 0 || n > 1000000) throw new Error(`invalid price for ${l.id}`);
+      l.unitPrice = n;
+      l.amount = n * l.qty;
+    }
+  }
+  const itemsTotal = base.lines.reduce((s, l) => s + l.amount, 0);
+  const rate = Number(discountRate) || 0;
+  if (rate < 0 || rate > 100) throw new Error("invalid discount rate");
+  const discount = Math.floor((itemsTotal * rate) / 100);
+  let ship = base.shipping;
+  if (shipping !== undefined && shipping !== null && shipping !== "") {
+    ship = Number(shipping);
+    if (!Number.isInteger(ship) || ship < 0 || ship > 10000000) throw new Error("invalid shipping");
+  }
+  return {
+    ...base,
+    itemsTotal,
+    discountRate: rate,
+    discount,
+    suggestedShipping: base.shipping,
+    shipping: ship,
+    total: itemsTotal - discount + ship,
+  };
+}

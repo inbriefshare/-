@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#1c2234">
+<title>워크북 운영</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+<div id="loading" class="login-main" style="min-height:100dvh">불러오는 중…</div>
+
+<!-- 로그인 -->
+<div id="login" class="login" hidden>
+  <section class="login-side">
+    <div><b>도서출판 상상력놀이터</b></div>
+    <div><h1>안전워크북 운영</h1><p>문의부터 발송·입금까지 한 화면에서 관리합니다.</p></div>
+    <span class="hint" style="color:var(--rail-ink-2)">사내 전용</span>
+  </section>
+  <main class="login-main">
+    <form id="login-form" class="login-card">
+      <h2>로그인</h2>
+      <div class="field"><label for="login-name">이름</label><input id="login-name" class="input" autocomplete="name" required placeholder="체크 기록에 남을 이름"></div>
+      <div class="field"><label for="login-pass">팀 비밀번호</label><input id="login-pass" type="password" class="input" autocomplete="current-password" required></div>
+      <div id="login-err" class="alert alert-err" hidden></div>
+      <button class="btn btn-primary btn-block">로그인</button>
+      <p class="hint" style="margin:0">로그인 상태는 이 기기에서 30일 동안 유지됩니다.</p>
+    </form>
+  </main>
+</div>
+
+<!-- 앱 -->
+<div id="app" class="app" hidden>
+  <aside class="rail">
+    <div class="brand">워크북 운영<small>상상력놀이터</small></div>
+    <nav class="nav">
+      <button data-view="deals" aria-current="page">거래 목록</button>
+      <button data-view="quote">견적서 만들기</button>
+      <button data-view="rfq">견적 요청서</button>
+    </nav>
+    <div class="rail-foot"><span id="me"></span><button id="logout">로그아웃</button></div>
+  </aside>
+  <div class="main">
+    <header class="topbar"><h1 id="title">거래 목록</h1></header>
+
+    <div class="page" data-page="deals">
+      <div class="alert alert-info">거래 목록(단계 체크·기관 메모·새 기관 등록)은 데이터 저장 방식이 정해지면 이 자리에 연결됩니다.</div>
+    </div>
+
+    <div class="page" data-page="quote" hidden>
+      <form id="quote-form" class="split">
+        <section class="panel">
+          <div class="panel-head"><h2>견적 내용</h2><span class="hint">정가가 기본값이고, 바꾸고 싶은 칸만 고치면 됩니다.</span></div>
+          <div class="panel-body grid">
+            <div class="grid two">
+              <div class="field"><label for="q-org">기관명</label><input id="q-org" class="input" required></div>
+              <div class="field"><label for="q-name">담당자</label><input id="q-name" class="input"></div>
+            </div>
+            <table class="table">
+              <thead><tr><th>도서</th><th class="num" style="width:120px">권수</th><th class="num" style="width:140px">단가(원)</th><th class="num" style="width:140px">금액</th></tr></thead>
+              <tbody id="q-lines"></tbody>
+            </table>
+            <div class="grid three">
+              <div class="field"><label for="q-discount">할인율(%)</label><input id="q-discount" class="input num" type="number" min="0" max="100" step="0.1" value="0"></div>
+              <div class="field"><label for="q-ship">택배비(원)</label><input id="q-ship" class="input num" type="number" min="0" step="1" placeholder="자동"><span class="hint" id="q-ship-hint"></span></div>
+              <div class="field"><label for="q-no">견적번호</label><input id="q-no" class="input" placeholder="비우면 자동"></div>
+            </div>
+          </div>
+        </section>
+        <aside class="panel">
+          <div class="panel-head"><h2>합계</h2></div>
+          <div class="panel-body grid">
+            <dl class="facts" id="q-facts"></dl>
+            <div id="q-err" class="alert alert-err" hidden></div>
+            <button class="btn btn-primary btn-block" id="q-download">견적서 PDF 내려받기</button>
+            <p class="hint" style="margin:0">도서는 면세라 부가세가 붙지 않습니다. 할인은 도서 금액에만 적용됩니다.</p>
+          </div>
+        </aside>
+      </form>
+    </div>
+
+    <div class="page" data-page="rfq" hidden>
+      <form id="rfq-form" class="split">
+        <section class="panel">
+          <div class="panel-head"><h2>견적 요청서</h2><span class="hint">비교견적이 필요할 때, 다른 업체에 사양과 수량만 보내 그 업체가 직접 견적을 내도록 요청하는 문서입니다. 가격은 비워서 나갑니다.</span></div>
+          <div class="panel-body grid">
+            <div class="grid two">
+              <div class="field"><label for="r-vendor">받는 업체</label>
+                <select id="r-vendor" class="select"><option>KPC 프린팅</option><option>트래블고고</option></select></div>
+              <div class="field"><label for="r-project">건명</label><input id="r-project" class="input" placeholder="예: ○○복지관 안전워크북 인쇄"></div>
+            </div>
+            <div class="grid three" id="r-qty"></div>
+            <div class="grid three">
+              <div class="field"><label for="r-color">인쇄</label><select id="r-color" class="select"><option value="color">컬러</option><option value="bw">흑백</option></select></div>
+              <div class="field"><label for="r-due">납기</label><input id="r-due" class="input" placeholder="예: 12월 24일"></div>
+              <div class="field"><label for="r-note">기타</label><input id="r-note" class="input"></div>
+            </div>
+          </div>
+        </section>
+        <aside class="panel">
+          <div class="panel-body grid">
+            <div id="r-err" class="alert alert-err" hidden></div>
+            <button class="btn btn-primary btn-block">견적 요청서 PDF 내려받기</button>
+            <p class="hint" style="margin:0">업체가 회신한 견적서는 거래 목록에서 해당 거래에 첨부해 두면 됩니다.</p>
+          </div>
+        </aside>
+      </form>
+    </div>
+  </div>
+</div>
+<script src="/admin/admin.js" defer></script>
+</body>
+</html>

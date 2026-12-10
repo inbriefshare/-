@@ -174,6 +174,7 @@ export async function buildQuotePdf({ quoteNo, date, customer, quote, stampPng }
     rows.push([main, won(l.qty), won(l.unitPrice), won(l.amount)]);
     if (m) rows.push([m[2], "", "", ""]);
   }
+  if (quote.discount > 0) rows.push([`할인 (${quote.discountRate}%)`, "", "", `-${won(quote.discount)}`]);
   rows.push([quote.shipping ? "택배비" : "택배비 (무료)", "", "", won(quote.shipping)]);
   const itemRows = Math.max(9, rows.length);
   for (let i = 0; i < itemRows; i++) {
@@ -219,6 +220,70 @@ export async function buildQuotePdf({ quoteNo, date, customer, quote, stampPng }
     ny += 12;
   }
 
+  doc.end();
+  await done;
+  return Buffer.concat(chunks);
+}
+
+// 견적 요청서: 다른 업체에 사양과 수량만 보내 그 업체가 직접 견적을 내도록 요청하는 문서 (가격 칸 없음)
+export async function buildRfqPdf({ vendor, date, project, items, dueDate, note }) {
+  const doc = new PDFDocument({ size: "A4", margin: 58, info: { Title: "견적 요청서", Author: SUPPLIER.brand } });
+  doc.registerFont("R", FONT_LIGHT);
+  doc.registerFont("B", FONT_BOLD);
+  const chunks = [];
+  doc.on("data", (c) => chunks.push(c));
+  const done = new Promise((res) => doc.on("end", res));
+  const L = 58;
+  const W = 595.28 - 58 * 2;
+
+  doc.font("B").fontSize(22).fillColor(BLACK).text("견적 요청서", L, 64);
+  doc.font("R").fontSize(9).fillColor(GRAY).text(seoulDate(date), L, 72, { width: W, align: "right" });
+  let y = 112;
+  const kv = (k, v) => {
+    doc.font("B").fontSize(9.5).fillColor(BLACK).text(k, L, y, { width: 80 });
+    doc.font("R").fontSize(9.5).text(v || "-", L + 80, y, { width: W - 80 });
+    y = doc.y + 6;
+  };
+  kv("수신", vendor ? `${vendor} 귀중` : "");
+  kv("발신", `${SUPPLIER.brand} (${SUPPLIER.company}) · ${SUPPLIER.mobile} · ${SUPPLIER.email}`);
+  kv("건명", project || "안전사고예방 워크북 인쇄");
+  kv("납기", dueDate || "협의");
+  y += 6;
+  doc.font("R").fontSize(9.5).fillColor(BLACK).text("아래 사양으로 인쇄 견적을 요청드립니다. 귀사 양식으로 단가와 합계를 기재해 회신 부탁드립니다.", L, y, { width: W });
+  y = doc.y + 12;
+
+  const cols = [
+    ["품목", 190],
+    ["사양", 150],
+    ["수량", 70],
+    ["단가", 35],
+    ["금액", 34.28],
+  ];
+  const head = (yy) => {
+    doc.rect(L, yy, W, 20).fill("#DAEEF3");
+    let x = L;
+    for (const [t, w] of cols) {
+      doc.font("B").fontSize(9).fillColor(BLACK).text(t, x, yy + 5, { width: w, align: "center" });
+      x += w;
+    }
+    return yy + 20;
+  };
+  y = head(y);
+  for (const it of items) {
+    let x = L;
+    const vals = [it.name, it.spec, `${won(it.qty)}부`, "", ""];
+    vals.forEach((v, i) => {
+      doc.font("R").fontSize(9).fillColor(BLACK).text(v, x + 4, y + 6, { width: cols[i][1] - 8, align: i === 2 ? "right" : "left" });
+      x += cols[i][1];
+    });
+    y += 24;
+    doc.lineWidth(0.5).moveTo(L, y).lineTo(L + W, y).stroke("#9AA0A6");
+  }
+  y += 12;
+  if (note) {
+    doc.font("B").fontSize(9.5).text("기타", L, y);
+    doc.font("R").fontSize(9.5).text(note, L + 80, y, { width: W - 80 });
+  }
   doc.end();
   await done;
   return Buffer.concat(chunks);

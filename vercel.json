@@ -1,7 +1,12 @@
 {
-  "regions": ["icn1"],
+  "regions": [
+    "icn1"
+  ],
   "functions": {
     "api/quote.js": {
+      "includeFiles": "node_modules/@expo-google-fonts/noto-sans-kr/{300Light,700Bold}/*.ttf"
+    },
+    "api/admin.js": {
       "includeFiles": "node_modules/@expo-google-fonts/noto-sans-kr/{300Light,700Bold}/*.ttf"
     }
   }

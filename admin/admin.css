@@ -1,0 +1,68 @@
+/* 상상력놀이터 재고관리(book-inventory)와 같은 디자인 토큰 */
+:root{--paper:#f8fafc;--surface:#fff;--paper-2:#f1f4f8;--paper-3:#e8ebf1;--rule:#e0e3e8;--rule-strong:#c6cbd1;--ink:#171d26;--ink-2:#424852;--ink-3:#6d727a;--ink-4:#94999f;--rail:#141c2a;--rail-2:#212a3c;--rail-ink:#e4e8ef;--rail-ink-2:#9ea5b2;--accent:#285cc2;--accent-hover:#194cb1;--accent-soft:#e8f1ff;--focus:#3672e9;--in:#007e46;--in-soft:#dff8e6;--out:#ba3630;--out-soft:#ffedea;--warn:#9d6300;--warn-soft:#fff0d1;--shadow:#171d2614;--shadow-strong:#171d2629;--scrim:#171d262e;--radius:6px;--radius-lg:10px}
+*,*:before,*:after{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;font-size:.875rem;line-height:1.5;-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1;letter-spacing:-.005em}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+[hidden]{display:none!important}
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100dvh}
+.rail{background:var(--rail);color:var(--rail-ink);padding:24px 12px 16px;position:sticky;top:0;height:100dvh;display:flex;flex-direction:column}
+.brand{padding:0 12px 24px;font-weight:700;font-size:1rem}
+.brand small{display:block;color:var(--rail-ink-2);font-weight:500;font-size:.75rem;margin-top:4px}
+.nav{display:grid;gap:2px}
+.nav button{all:unset;cursor:pointer;display:flex;align-items:center;height:38px;padding:0 12px;border-radius:var(--radius);color:var(--rail-ink-2);font-weight:500}
+.nav button:hover{background:var(--rail-2);color:var(--rail-ink)}
+.nav button[aria-current=page]{background:var(--rail-2);color:var(--rail-ink);box-shadow:inset 3px 0 0 var(--focus);font-weight:600}
+.rail-foot{margin-top:auto;border-top:1px solid var(--rail-2);padding:12px 12px 0;color:var(--rail-ink-2);font-size:.8125rem;display:flex;justify-content:space-between;align-items:center}
+.rail-foot button{all:unset;cursor:pointer;color:var(--rail-ink-2)}
+.rail-foot button:hover{color:var(--rail-ink)}
+.main{min-width:0;display:flex;flex-direction:column}
+.topbar{height:60px;padding:0 32px;display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--surface);border-bottom:1px solid var(--rule);position:sticky;top:0;z-index:10}
+.topbar h1{font-size:1.125rem;margin:0;font-weight:700;letter-spacing:-.02em}
+.page{padding:24px 32px 48px;max-width:1480px;width:100%}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px;border-radius:var(--radius);border:1px solid var(--rule-strong);background:var(--surface);font-weight:600;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--paper-2)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:var(--accent);border-color:var(--accent);color:#fcfcfc}
+.btn-primary:hover{background:var(--accent-hover)}
+.btn-sm{height:30px;padding:0 12px;font-size:.8125rem}
+.btn-block{width:100%;height:42px}
+.input,.select,.textarea{width:100%;height:36px;padding:0 12px;border:1px solid var(--rule-strong);border-radius:var(--radius);background:var(--surface)}
+.textarea{height:auto;min-height:72px;padding:8px 12px;resize:vertical}
+.input:focus,.select:focus,.textarea:focus{border-color:var(--focus);box-shadow:0 0 0 3px var(--accent-soft);outline:none}
+.input.num{text-align:right}
+.field{display:grid;gap:6px;align-content:start}
+.field>label{font-size:.8125rem;color:var(--ink-2);font-weight:600}
+.hint{font-size:.75rem;color:var(--ink-3)}
+.panel{background:var(--surface);border:1px solid var(--rule);border-radius:var(--radius-lg)}
+.panel-head{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:16px 24px;border-bottom:1px solid var(--rule)}
+.panel-head h2{font-size:.9375rem;margin:0;font-weight:700}
+.panel-body{padding:24px}
+.grid{display:grid;gap:16px}
+.grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:24px;align-items:start}
+.table{width:100%;border-collapse:separate;border-spacing:0}
+.table th{background:var(--paper-2);color:var(--ink-3);font-size:.75rem;text-align:left;height:36px;padding:0 12px;border-bottom:1px solid var(--rule);font-weight:600}
+.table td{height:42px;padding:0 12px;border-bottom:1px solid var(--rule)}
+.table .num{text-align:right}
+.facts{border:1px solid var(--rule);border-radius:var(--radius)}
+.facts div{display:flex;justify-content:space-between;padding:8px 16px;border-top:1px solid var(--rule)}
+.facts div:first-child{border-top:0}
+.facts dt{color:var(--ink-3)}
+.facts dd{margin:0;font-weight:600}
+.facts .total{background:var(--paper-2)}
+.facts .total dd{font-size:1.125rem;font-weight:700}
+.alert{border-radius:var(--radius);padding:12px 16px;font-size:.8125rem;font-weight:500}
+.alert-err{background:var(--out-soft);color:var(--out)}
+.alert-info{background:var(--paper-2);color:var(--ink-2);border:1px solid var(--rule)}
+.login{display:grid;grid-template-columns:1fr 1fr;min-height:100dvh}
+.login-side{background:var(--rail);color:var(--rail-ink);padding:48px;display:flex;flex-direction:column;justify-content:space-between}
+.login-side h1{font-size:1.625rem;margin:0;letter-spacing:-.03em}
+.login-side p{color:var(--rail-ink-2);margin:8px 0 0}
+.login-main{display:grid;place-items:center;padding:32px}
+.login-card{width:100%;max-width:360px;display:grid;gap:16px}
+.login-card h2{margin:0;font-size:1.375rem}
+@media (max-width:1100px){.split{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.rail{position:sticky;height:auto;flex-direction:row;align-items:center;padding:8px 12px;z-index:20;gap:8px;overflow-x:auto}.brand{padding:0 8px}.brand small,.rail-foot{display:none}.nav{display:flex}.topbar{padding:0 16px}.page{padding:16px}.login{grid-template-columns:1fr}.login-side{padding:24px}.grid.two,.grid.three{grid-template-columns:1fr}}
