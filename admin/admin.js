@@ -402,12 +402,46 @@ function replaceDeal(d) {
   else DEALS.unshift(d);
   renderDeals();
 }
-async function check(id, step, value) {
-  const r = await api({ action: "check", id, step, value });
-  const j = await r.json().catch(() => ({}));
-  if (r.ok) replaceDeal(j.deal);
-  return j.deal;
+// 누르는 즉시 화면에 반영하고(서버는 서울, DB는 싱가포르라 응답까지 0.2초 남짓 걸린다) 저장은 뒤에서 한다.
+// 저장이 실패하면 원래대로 되돌리고 알린다.
+async function optimistic(id, change, body) {
+  const before = DEALS.find((x) => x.id === id);
+  if (!before) return;
+  const local = { ...before, steps: { ...before.steps } };
+  change(local);
+  replaceDeal(local);
+  try {
+    const r = await api(body);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.deal) throw new Error(j.message);
+    // 그사이 다른 칸을 또 눌렀을 수 있으니, 이 요청이 바꾼 값만 서버 값으로 맞춘다
+    applyFrom(id, j.deal, body);
+    return j.deal;
+  } catch (e) {
+    applyFrom(id, before, body);
+    toast("저장하지 못해 되돌렸습니다. 잠시 후 다시 눌러 주세요.");
+  }
 }
+function applyFrom(id, src, body) {
+  const cur = DEALS.find((x) => x.id === id);
+  if (!cur) return;
+  const next = { ...cur, ...pickServer(src, body), steps: { ...cur.steps } };
+  if (body.step) {
+    if (src.steps[body.step]) next.steps[body.step] = src.steps[body.step];
+    else delete next.steps[body.step];
+  }
+  replaceDeal(next);
+}
+const pickServer = (d, body) =>
+  body.action === "star" ? { starred_at: d.starred_at, starred_by: d.starred_by } : body.action === "ignore" ? { ignored_at: d.ignored_at, ignored_by: d.ignored_by } : {};
+const mark = () => ({ at: new Date().toISOString(), by: $("#me").textContent || "" });
+function check(id, step, value) {
+  return optimistic(id, (d) => (value ? (d.steps[step] = mark()) : delete d.steps[step]), { action: "check", id, step, value });
+}
+const setStar = (id, value) =>
+  optimistic(id, (d) => { d.starred_at = value ? new Date().toISOString() : null; d.starred_by = value ? $("#me").textContent : null; }, { action: "star", id, value });
+const setIgnore = (id, value) =>
+  optimistic(id, (d) => { d.ignored_at = value ? new Date().toISOString() : null; d.ignored_by = value ? $("#me").textContent : null; }, { action: "ignore", id, value });
 
 $("#tabs").addEventListener("click", (e) => {
   const b = e.target.closest("button");
@@ -431,16 +465,14 @@ $("#deal-rows").addEventListener("click", (e) => {
   const star = e.target.closest(".row-star");
   if (star) {
     e.stopPropagation();
-    return api({ action: "star", id, value: star.dataset.star === "1" })
-      .then((r) => r.json())
-      .then((j) => j.deal && replaceDeal(j.deal));
+    return setStar(id, star.dataset.star === "1");
   }
   const x = e.target.closest(".row-x");
   if (x) {
     e.stopPropagation();
     const value = x.dataset.ignore === "1";
-    const setIgnore = (v) => api({ action: "ignore", id, value: v }).then((r) => r.json()).then((j) => j.deal && replaceDeal(j.deal));
-    return setIgnore(value).then(() => toast(value ? "무시 목록으로 옮겼습니다" : "되돌렸습니다", () => setIgnore(!value)));
+    toast(value ? "무시 목록으로 옮겼습니다" : "되돌렸습니다", () => setIgnore(id, !value));
+    return setIgnore(id, value);
   }
   const tick = e.target.closest(".tick");
   if (tick) {
@@ -449,7 +481,8 @@ $("#deal-rows").addEventListener("click", (e) => {
     const step = tick.dataset.step;
     const value = stepState(d, step) !== "true";
     const label = [...COLS, ...DOCS].find(([k]) => k === step)?.[1] || "";
-    return check(id, step, value).then(() => toast(`${d.org_name} · ${label} ${value ? "체크" : "체크 해제"}`, () => check(id, step, !value)));
+    toast(`${d.org_name} · ${label} ${value ? "체크" : "체크 해제"}`, () => check(id, step, !value));
+    return check(id, step, value);
   }
   openDeal(DEALS.find((x) => x.id === id));
 });
@@ -550,8 +583,18 @@ function openDeal(d, focusDocs) {
     $("#sheet-body .steps").addEventListener("click", async (e) => {
       const t = e.target.closest(".tick");
       if (!t) return;
-      const nd = await check(d.id, t.dataset.step, t.getAttribute("aria-checked") !== "true");
-      if (nd) openDeal(nd);
+      // 창은 다시 그리지 않고 그 칸만 바로 바꾼다 (적고 있던 내용이 지워지지 않게)
+      const value = t.getAttribute("aria-checked") !== "true";
+      const paint = (v, m) => {
+        t.setAttribute("aria-checked", v ? "true" : "false");
+        t.textContent = v ? "✓" : "";
+        t.nextElementSibling.querySelector("small").innerHTML = v && m ? `${fullDate(m.at)} · ${esc(m.by)}` : "&nbsp;";
+      };
+      paint(value, mark());
+      const nd = await check(d.id, t.dataset.step, value);
+      const cur = DEALS.find((x) => x.id === d.id);
+      paint(Boolean(cur?.steps[t.dataset.step]), cur?.steps[t.dataset.step]);
+      if (nd) Object.assign(d, cur);
     });
     $("#open-org").addEventListener("click", () => openOrg(d.org_id));
     wireFiles(d);
