@@ -78,6 +78,17 @@ create table if not exists companies (
 );
 alter table deals add column if not exists company_id int references companies(id);
 create index if not exists deals_created on deals(created_at desc);
+create table if not exists deal_files (
+  id serial primary key,
+  deal_id int not null references deals(id) on delete cascade,
+  name text not null,
+  mime text not null default 'application/octet-stream',
+  size int not null,
+  data bytea not null,
+  uploaded_by text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists deal_files_deal on deal_files(deal_id);
 `;
 
 // 기본 업체(A): 지금 견적서에 쓰는 인브리프 커뮤니케이션 정보로 처음 한 번 채운다

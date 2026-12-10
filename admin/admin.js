@@ -293,7 +293,7 @@ function renderDeals() {
     .map(
       (d) => `<tr data-id="${d.id}">
       <td>${ymd(d.created_at)}</td>
-      <td><span class="org-name">${esc(d.org_name)}</span>${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}</td>
+      <td><span class="org-name">${esc(d.org_name)}</span>${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}</td>
       <td>${esc(d.contact_name)}</td>
       <td class="num">${qtyText(d)}</td>
       <td class="num">${won(d.total)}</td>
@@ -433,6 +433,8 @@ function openDeal(d, focusDocs) {
           return `<label class="step"><button type="button" class="tick" role="checkbox" aria-checked="${s ? "true" : "false"}" data-step="${k}">${s ? "✓" : ""}</button><span>${label}<small>${s ? `${fullDate(s.at)} · ${esc(s.by)}` : "&nbsp;"}</small></span></label>`;
         })
         .join("")}</div></div>
+      <div><p class="section-title">파일 <span class="hint">통장사본·계약서·받은 서류 등, 한 파일 3MB까지</span></p><ul class="files" id="files"><li class="hint">불러오는 중…</li></ul>
+        <label class="btn" style="margin-top:8px">파일 올리기<input type="file" id="file-input" multiple hidden></label><div id="file-err" class="alert alert-err" hidden style="margin-top:8px"></div></div>
       <div><p class="section-title">기관 <button type="button" class="link" id="open-org">메모·지난 거래 보기${d.note_count ? ` (${d.note_count})` : ""}</button></p></div>`
     : "";
   openSheet(d ? `${{ chatbot: "챗봇 접수", sheet: "챗봇 접수(시트에서 가져옴)" }[d.source] || "직접 등록"} · ${fullDate(d.created_at)}${d.quote_no ? " · " + d.quote_no : ""}` : "새 기관 등록", d ? d.org_name : "새 거래", steps + dealForm(d));
@@ -445,6 +447,7 @@ function openDeal(d, focusDocs) {
       if (nd) openDeal(nd);
     });
     $("#open-org").addEventListener("click", () => openOrg(d.org_id));
+    wireFiles(d);
     $("#f-pdf").addEventListener("click", (e) =>
       download({ action: "quotePdf", org: d.org_name, name: $("#f-contact").value, quoteNo: d.quote_no || `D-${d.id}`, ...formValues() }, $("#f-err"), e.currentTarget),
     );
@@ -638,3 +641,62 @@ $("#import-sheet").addEventListener("click", () => {
     }
   });
 });
+
+// ── 거래별 파일
+const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+function renderFiles(d, files) {
+  $("#files").innerHTML = files.length
+    ? files
+        .map(
+          (f) => `<li><button type="button" class="link" data-get="${f.id}">${esc(f.name)}</button><span class="hint">${kb(f.size)} · ${esc(f.uploaded_by)} · ${fullDate(f.created_at)}</span><button type="button" class="link danger" data-del="${f.id}">삭제</button></li>`,
+        )
+        .join("")
+    : '<li class="hint">아직 올린 파일이 없습니다.</li>';
+  const dd = DEALS.find((x) => x.id === d.id);
+  if (dd && dd.file_count !== files.length) {
+    dd.file_count = files.length;
+    renderDeals();
+  }
+}
+async function wireFiles(d) {
+  const err = $("#file-err");
+  const r = await api({ action: "files", dealId: d.id });
+  const j = await r.json().catch(() => ({}));
+  if (!$("#files")) return;
+  renderFiles(d, j.files || []);
+  $("#files").addEventListener("click", async (e) => {
+    const g = e.target.closest("[data-get]");
+    const del = e.target.closest("[data-del]");
+    if (g) return download({ action: "getFile", id: Number(g.dataset.get) }, err, g);
+    if (del) {
+      if (del.dataset.armed !== "1") {
+        del.dataset.armed = "1";
+        del.textContent = "한 번 더 누르면 삭제";
+        return;
+      }
+      await api({ action: "deleteFile", id: Number(del.dataset.del) });
+      const r2 = await api({ action: "files", dealId: d.id });
+      renderFiles(d, (await r2.json().catch(() => ({}))).files || []);
+    }
+  });
+  $("#file-input").addEventListener("change", async (e) => {
+    showErr(err, "");
+    for (const file of e.target.files) {
+      if (file.size > 3 * 1024 * 1024) {
+        showErr(err, `${file.name}: 3MB 이하 파일만 올릴 수 있습니다.`);
+        continue;
+      }
+      const data = await new Promise((ok, no) => {
+        const fr = new FileReader();
+        fr.onload = () => ok(String(fr.result).split(",")[1] || "");
+        fr.onerror = no;
+        fr.readAsDataURL(file);
+      });
+      const r3 = await api({ action: "uploadFile", dealId: d.id, name: file.name, mime: file.type, data });
+      const j3 = await r3.json().catch(() => ({}));
+      if (!r3.ok) showErr(err, `${file.name}: ${j3.message || "올리지 못했습니다."}`);
+      else renderFiles(d, j3.files || []);
+    }
+    e.target.value = "";
+  });
+}

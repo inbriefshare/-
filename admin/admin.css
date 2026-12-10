@@ -127,3 +127,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .btn-danger{color:var(--out);background:var(--out-soft);border-color:var(--out-soft)}
 @media (max-width:900px){.kpis{grid-template-columns:1fr}.kpi{border-left:0;border-top:1px solid var(--rule)}.kpi:first-child{border-top:0}.toolbar .search{width:100%}}
 .sheet .grid.three{grid-template-columns:1fr 1fr}
+.files{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.files li{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.files .hint{font-size:12px}
+.link.danger{color:#b42318;font-size:12px;margin-left:auto}

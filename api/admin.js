@@ -10,7 +10,8 @@ import { dbConfigured, q, upsertOrg } from "./_db.js";
 export const STEPS = ["quote", "confirm", "print", "ship", "paid", "doc_statement", "doc_invoice", "doc_cert"];
 
 const DEAL_SQL = `select d.*, c.code as company_code, c.name as company_name, o.name as org_name, o.address as org_address, o.invoice_email as org_invoice_email,
-  (select count(*) from org_notes n where n.org_id = o.id)::int as note_count
+  (select count(*) from org_notes n where n.org_id = o.id)::int as note_count,
+  (select count(*) from deal_files f where f.deal_id = d.id)::int as file_count
   from deals d join orgs o on o.id = d.org_id left join companies c on c.id = d.company_id`;
 
 // 청구 업체: id로 찾고, 없거나 DB가 없으면 기본 업체(A, 인브리프)
@@ -59,6 +60,7 @@ async function dealFields(body, user) {
   };
 }
 
+const MAX_FILE = 3 * 1024 * 1024;
 const clean = (v, max) => String(v ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
 const fileSafe = (s) => s.replace(/[\/\\:*?"<>|]/g, "_");
 
@@ -138,7 +140,7 @@ export default async function handler(req, res) {
     return sendPdf(res, pdf, fileSafe(`견적서_${company.name || "인브리프"}_${customer.org}_${quoteNo}.pdf`));
   }
 
-  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet"].includes(body.action)) {
+  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile"].includes(body.action)) {
     if (!dbConfigured()) return res.status(503).json({ ok: false, message: "DB가 아직 연결되지 않았습니다." });
     try {
       return await dataAction(body, user, res);
@@ -168,6 +170,34 @@ async function dataAction(body, user, res) {
         [`%${term.replace(/[%_]/g, "")}%`],
       );
       return res.status(200).json({ ok: true, orgs: r.rows });
+    }
+    // 거래별 파일 (통장사본·계약서·받은 서류 등). Postgres에 그대로 저장, 로그인한 사람만 받을 수 있다.
+    case "files": {
+      const r = await q(`select id, name, mime, size, uploaded_by, created_at from deal_files where deal_id = $1 order by created_at`, [Number(body.dealId) || 0]);
+      return res.status(200).json({ ok: true, files: r.rows });
+    }
+    case "uploadFile": {
+      const data = Buffer.from(String(body.data || ""), "base64");
+      if (!data.length) return res.status(400).json({ ok: false, message: "빈 파일입니다." });
+      if (data.length > MAX_FILE) return res.status(400).json({ ok: false, message: "3MB 이하 파일만 올릴 수 있습니다." });
+      const name = clean(body.name, 120).replace(/[\/\\]/g, "_") || "파일";
+      const mime = /^[\w.+-]+\/[\w.+-]+$/.test(String(body.mime || "")) ? body.mime : "application/octet-stream";
+      await q(`insert into deal_files (deal_id, name, mime, size, data, uploaded_by) values ($1,$2,$3,$4,$5,$6)`, [Number(body.dealId) || 0, name, mime, data.length, data, user.name]);
+      const r = await q(`select id, name, mime, size, uploaded_by, created_at from deal_files where deal_id = $1 order by created_at`, [Number(body.dealId) || 0]);
+      return res.status(200).json({ ok: true, files: r.rows });
+    }
+    case "getFile": {
+      const r = await q(`select name, mime, data from deal_files where id = $1`, [id]);
+      const f = r.rows[0];
+      if (!f) return res.status(404).json({ ok: false, message: "파일이 없습니다." });
+      res.setHeader("Content-Type", f.mime);
+      res.setHeader("Content-Disposition", `attachment; filename="file"; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      return res.status(200).send(f.data);
+    }
+    case "deleteFile": {
+      await q(`delete from deal_files where id = $1`, [id]);
+      return res.status(200).json({ ok: true });
     }
     case "importSheet": {
       const result = await importSheet(body, user);
