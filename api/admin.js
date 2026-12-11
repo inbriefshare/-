@@ -16,7 +16,7 @@ const DEAL_SQL = `select d.*, c.code as company_code, c.name as company_name, o.
   exists(select 1 from deal_files f where f.deal_id = d.id and f.name ~ '고유번호|사업자') as has_regno_file,
   coalesce((select json_agg(x order by x.paid_on, x.id) from (select id, amount, paid_on, memo, created_by from payments where deal_id = d.id) x), '[]') as payments,
   coalesce((select json_agg(x order by x.plan_date, x.id) from (select id, amount, plan_date, issued_at, issued_by from invoices where deal_id = d.id) x), '[]') as invoices,
-  coalesce((select json_agg(x order by x.created_at desc) from (select id, created_at, source, quote_no, qty, total, memo from deals m where m.merged_into = d.id) x), '[]') as merged
+  coalesce((select json_agg(x order by x.created_at desc) from (select m.id, m.created_at, m.source, m.quote_no, m.qty, m.total, m.memo, mo.name as org_name from deals m join orgs mo on mo.id = m.org_id where m.merged_into = d.id) x), '[]') as merged
   from deals d join orgs o on o.id = d.org_id left join companies c on c.id = d.company_id`;
 
 // 청구 업체: id로 찾고, 없거나 DB가 없으면 기본 업체(A, 인브리프)
@@ -449,7 +449,8 @@ async function dataAction(body, user, res) {
       const into = Number(body.into) || 0;
       const r = await q(`select id, org_id, merged_into from deals where id = any($1)`, [[id, into]]);
       const a = r.rows.find((x) => x.id === id), b = r.rows.find((x) => x.id === into);
-      if (!a || !b || id === into || a.org_id !== b.org_id || b.merged_into) return res.status(400).json({ ok: false, message: "같은 기관의 다른 거래끼리만 합칠 수 있습니다." });
+      // 이름이 조금 다른 같은 기관(띄어쓰기·괄호 지역명 등)도 합칠 수 있게 기관이 달라도 허용한다. 합쳐진 거래는 자기 기관 정보를 그대로 갖고 있다.
+      if (!a || !b || id === into || b.merged_into) return res.status(400).json({ ok: false, message: "합칠 수 없는 거래입니다." });
       await q(`update deals set merged_into = $2, updated_at = now() where id = $1 or merged_into = $1`, [id, into]);
       return res.status(200).json({ ok: true });
     }

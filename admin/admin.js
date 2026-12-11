@@ -280,6 +280,9 @@ function stepState(d, key) {
   return d.steps[key] ? "true" : "false";
 }
 const isDone = (d) => Boolean(d.steps.done);
+// 확인 필요: 진행 단계가 하나도 체크되지 않은 채 30일이 지난 거래 (이미 끝났는데 체크를 안 한 지난 거래일 가능성). 진행 중 숫자에서 뺀다.
+const CHECK_DAYS = 30;
+const needsCheck = (d) => !d.ignored_at && !Object.keys(d.steps || {}).length && Date.now() - new Date(d.created_at) > CHECK_DAYS * 864e5;
 // 확정 금액(계약 금액)이 있으면 그것, 없으면 견적 금액
 const amt = (d) => (d.contract_amount ?? d.total) || 0;
 const man = (n) => (n >= 10000 ? `${Math.round(n / 1000) / 10}만` : won(n));
@@ -306,6 +309,22 @@ function memoSummary(memo) {
     })
     .join(" · ");
 }
+// 같은 기관 알아보기: 띄어쓰기·괄호(지역명 등)·(사)/사단법인·'시지회/지회' 차이는 무시
+const orgKey = (n) =>
+  String(n || "")
+    .replace(/\(사\)|사단법인/g, "")
+    .replace(/[(（][^)）]*[)）]/g, "")
+    .replace(/\s+/g, "")
+    .replace(/시지회/g, "지회");
+const digits = (p) => String(p || "").replace(/\D/g, "");
+// 합치기 후보 이유 (아니면 '')
+function sameOrgWhy(a, b) {
+  if (a.org_id === b.org_id) return "같은 기관";
+  if (orgKey(a.org_name) && orgKey(a.org_name) === orgKey(b.org_name)) return "비슷한 기관명";
+  if (a.email && b.email && a.email.trim().toLowerCase() === b.email.trim().toLowerCase()) return "같은 이메일";
+  if (digits(a.phone).length >= 9 && digits(a.phone) === digits(b.phone)) return "같은 전화번호";
+  return "";
+}
 const telHref = (p) => `tel:${String(p).replace(/[^\d+]/g, "")}`;
 
 // 별표한 거래가 맨 위, 그 안에서는 최근 접수 순
@@ -323,7 +342,8 @@ function filtered() {
   return DEALS.filter((d) => {
     if (TAB === "ignored") { if (!d.ignored_at) return false; }
     else if (d.ignored_at && TAB !== "all") return false;
-    if (TAB === "open" && isDone(d)) return false;
+    if (TAB === "open" && (isDone(d) || needsCheck(d))) return false;
+    if (TAB === "check" && !needsCheck(d)) return false;
     if (TAB === "unpaid" && !unpaid(d)) return false;
     if (TAB === "done" && !isDone(d)) return false;
     if (TAB === "stale" && !staleDays(d)) return false;
@@ -334,11 +354,12 @@ function filtered() {
 }
 
 function renderDeals() {
-  const counts = { week: 0, open: 0, unpaid: 0, stale: 0, done: 0, all: DEALS.length, ignored: 0 };
+  const counts = { week: 0, open: 0, unpaid: 0, stale: 0, check: 0, done: 0, all: DEALS.length, ignored: 0 };
   let unpaidSum = 0, unshipped = 0;
   for (const d of DEALS) {
     if (d.ignored_at) { counts.ignored++; continue; }
     if (isDone(d)) counts.done++;
+    else if (needsCheck(d)) counts.check++;
     else counts.open++;
     if (staleDays(d)) counts.stale++;
     if (thisWeek(d)) counts.week++;
@@ -361,18 +382,24 @@ function renderDeals() {
   // 같은 기관은 한 줄로 묶는다. 맨 위(별표·최근) 거래가 대표 줄이고, 나머지는 펼치면 아래에 보인다.
   const groups = new Map();
   for (const d of rows) {
-    if (!groups.has(d.org_id)) groups.set(d.org_id, []);
-    groups.get(d.org_id).push(d);
+    const k = orgKey(d.org_name);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(d);
   }
   $("#deal-rows").innerHTML = [...groups.values()]
     .map(([head, ...rest]) => {
-      const open = EXPANDED.has(head.org_id);
-      return dealRow(head, rest.length, open) + (open ? rest.map((d) => dealRow(d, -1)).join("") : "");
+      const open = EXPANDED.has(orgKey(head.org_name));
+      return dealRow(head, rest.length, open, rest) + (open ? rest.map((d) => dealRow(d, -1)).join("") : "");
     })
     .join("");
 }
 
-function dealRow(d, more = 0, open = false) {
+// 접힌 하위 거래의 상태 요약: '외 2건 · 완료 1 · 확인 필요 1'
+function restSummary(rest) {
+  const done = rest.filter(isDone).length, chk = rest.filter(needsCheck).length;
+  return [done && `완료 ${done}`, chk && `확인 필요 ${chk}`].filter(Boolean).map((x) => ` · ${x}`).join("");
+}
+function dealRow(d, more = 0, open = false, rest = []) {
   const stale = staleDays(d);
   const zero = !d.total && qtySum(d) > 0;
   const fresh = isFresh(d);
@@ -380,7 +407,7 @@ function dealRow(d, more = 0, open = false) {
   return `<tr data-id="${d.id}" class="${cls}">
       <td class="c">${more < 0 ? "" : `<button type="button" class="row-star" data-star="${d.starred_at ? 0 : 1}" aria-pressed="${Boolean(d.starred_at)}" title="${d.starred_at ? `관심 기관 해제 (${esc(d.starred_by || "")} 표시)` : "관심 기관으로 맨 위에 올리기"}" aria-label="별표">${d.starred_at ? "★" : "☆"}</button>`}</td>
       <td>${ymd(d.created_at)}</td>
-      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${TYPES[d.deal_type] ? `<span class="src type">${TYPES[d.deal_type]}</span>` : ""}${d.merged?.length ? `<span class="note-badge" title="합친 견적 이력">이력 ${d.merged.length}</span>` : ""}${d.production ? `<span class="src prod">제작 · ${d.steps.print ? "인쇄 완료" : "인쇄 전"}</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${d.org_id}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건`}</button>` : ""}</td>
+      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${TYPES[d.deal_type] ? `<span class="src type">${TYPES[d.deal_type]}</span>` : ""}${d.merged?.length ? `<span class="note-badge" title="합친 견적 이력">이력 ${d.merged.length}</span>` : ""}${d.production ? `<span class="src prod">제작 · ${d.steps.print ? "인쇄 완료" : "인쇄 전"}</span>` : ""}${needsCheck(d) ? `<span class="src check" title="진행 단계가 비어 있는 지난 거래입니다. 끝났으면 단계를 체크하세요">확인 필요</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${esc(orgKey(d.org_name))}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건${restSummary(rest)}`}</button>` : ""}</td>
       <td class="contact">${esc(d.contact_name)}${d.phone ? `<a href="${telHref(d.phone)}" class="tel">${esc(d.phone)}</a>` : ""}</td>
       <td class="num">${qtyText(d)}</td>
       <td class="num">${d.contract_amount != null && d.contract_amount !== d.total ? `<span class="amt-fixed" title="확정 금액 (견적 ${won(d.total)}원)">${won(d.contract_amount)}<small>확정</small></span>` : won(d.total)}</td>
@@ -446,6 +473,7 @@ function invoiceCell(d) {
 let toastTimer;
 function toast(text, undo) {
   const t = $("#toast");
+  t.onclick = null;
   t.innerHTML = `<span>${esc(text)}</span>${undo ? '<button type="button" class="link">되돌리기</button>' : ""}`;
   t.hidden = false;
   clearTimeout(toastTimer);
@@ -464,16 +492,36 @@ const thisWeek = (d) => !d.ignored_at && !d.steps.done && ((d.todo_due && d.todo
 // 들어온 지 하루가 안 된 거래는 색을 달리한다
 const isFresh = (d) => !d.ignored_at && Date.now() - new Date(d.created_at) < 864e5;
 
+// 새 견적 문의 알림: 이 브라우저에서 마지막으로 확인한 때 이후 챗봇으로 새로 들어온 문의만 센다.
+// 합쳐졌거나 무시한 거래는 빼고, 한 번 띄우면 확인한 것으로 친다. 기관 이름을 누르면 그 거래 창이 열린다.
+const SEEN_KEY = "wb-seen-at";
+function notifyNew() {
+  const latest = DEALS.reduce((m, d) => (d.created_at > m ? d.created_at : m), "");
+  const seen = localStorage.getItem(SEEN_KEY);
+  if (!seen) return latest && localStorage.setItem(SEEN_KEY, latest);
+  const fresh = DEALS.filter((d) => d.source === "chatbot" && !d.ignored_at && d.created_at > seen);
+  if (latest > seen) localStorage.setItem(SEEN_KEY, latest);
+  if (!fresh.length) return;
+  const t = $("#toast");
+  t.innerHTML = `<span>새 견적 문의 ${fresh.length}건:</span>${fresh.map((d) => `<button type="button" class="link" data-open="${d.id}">${esc(d.org_name)}</button>`).join("")}<button type="button" class="link toast-x" aria-label="닫기">✕</button>`;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 20000);
+  t.onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    t.hidden = true;
+    const d = DEALS.find((x) => x.id === Number(b.dataset.open));
+    if (d) openDeal(d);
+  };
+}
 async function loadDeals(quiet) {
   const r = await api({ action: "list" });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return quiet ? undefined : renderDeals();
-  // 화면을 켜 둔 사이 챗봇으로 새 견적 문의가 들어오면 알려 준다
-  const known = new Set(DEALS.map((d) => d.id));
-  const added = quiet && DEALS.length ? j.deals.filter((d) => !known.has(d.id)) : [];
   // 합쳐진 거래는 대표 거래의 '견적 이력'으로만 보인다
   DEALS = j.deals.filter((d) => !d.merged_into);
-  if (added.length) toast(`새 견적 문의 ${added.length}건: ${added.map((d) => d.org_name).join(", ")}`);
+  notifyNew();
   // 견적서 화면 기관명 칸에서 고를 수 있게 (같은 이름이면 그 기관 거래에 연결되고 '견적'이 체크된다)
   const dl = $("#org-list");
   if (dl) dl.innerHTML = [...new Set(DEALS.filter((d) => !d.ignored_at).map((d) => d.org_name))].map((n) => `<option value="${esc(n)}">`).join("");
@@ -562,7 +610,7 @@ $("#deal-rows").addEventListener("click", (e) => {
   const grp = e.target.closest(".grp");
   if (grp) {
     e.stopPropagation();
-    const org = Number(grp.dataset.org);
+    const org = grp.dataset.org;
     EXPANDED.has(org) ? EXPANDED.delete(org) : EXPANDED.add(org);
     return renderDeals();
   }
@@ -820,14 +868,14 @@ function wireMoney(d) {
 // ── 견적 이력: 같은 기관의 중복 거래(챗봇으로 여러 번 들어온 문의 등)를 이 거래 아래로 합친다. 지우지 않으며 '분리'로 되돌린다.
 function historyHtml(d) {
   const merged = d.merged || [];
-  const others = DEALS.filter((x) => x.org_id === d.org_id && x.id !== d.id);
+  const others = DEALS.filter((x) => x.id !== d.id && sameOrgWhy(d, x));
   if (!merged.length && !others.length) return "";
   const src = (x) => ({ chatbot: "챗봇", sheet: "챗봇", sheet_demand: "수요 문의" })[x.source] || "직접";
   return `<div id="history"><p class="section-title">견적 이력 <span class="hint">같은 기관의 중복 문의를 이 거래 아래로 합칩니다. 원본은 지우지 않습니다</span></p>
     <ul class="money-list">${merged
-      .map((m) => `<li><span>${ymd(m.created_at)}</span><b>${qtyText(m)}권 · ${won(m.total)}원</b><span class="hint">${src(m)}${m.memo ? ` · ${esc(memoSummary(m.memo).slice(0, 40))}` : ""}</span><button type="button" class="link" data-unmerge="${m.id}">분리</button></li>`)
+      .map((m) => `<li><span>${ymd(m.created_at)}</span><b>${qtyText(m)}권 · ${won(m.total)}원</b><span class="hint">${m.org_name && m.org_name !== d.org_name ? `${esc(m.org_name)} · ` : ""}${src(m)}${m.memo ? ` · ${esc(memoSummary(m.memo).slice(0, 40))}` : ""}</span><button type="button" class="link" data-unmerge="${m.id}">분리</button></li>`)
       .join("")}${others
-      .map((x) => `<li class="other"><span>${ymd(x.created_at)}</span><b>${qtyText(x)}권 · ${won(amt(x))}원</b><span class="hint">${src(x)} · 아직 따로 있는 거래${Object.keys(x.steps).length ? " (체크 기록 있음)" : ""}</span><button type="button" class="link" data-merge="${x.id}">이 거래로 합치기</button></li>`)
+      .map((x) => `<li class="other"><span>${ymd(x.created_at)}</span><b>${qtyText(x)}권 · ${won(amt(x))}원</b><span class="hint">${x.org_id !== d.org_id ? `${esc(x.org_name)} · ${sameOrgWhy(d, x)} · ` : ""}${src(x)}${x.ignored_at ? " · 무시됨" : ""}${Object.keys(x.steps).length ? " · 체크 기록 있음" : ""}</span><button type="button" class="link" data-merge="${x.id}">이 거래로 합치기</button></li>`)
       .join("")}</ul><div id="hist-err" class="alert alert-err" hidden style="margin-top:8px"></div></div>`;
 }
 function wireHistory(d) {

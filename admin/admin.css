@@ -215,3 +215,4 @@ button,input,select,textarea{font:inherit;color:inherit}
 .money-add .input{min-width:0}
 .money-add input[type=date]{flex:0 0 140px}
 .money-add .btn{flex:none}
+.src.check{background:#f1f2f5;color:#5b6474;border:1px dashed #b8beca}
