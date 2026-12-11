@@ -343,21 +343,19 @@ function filtered() {
     if (TAB === "unpaid" && !unpaid(d)) return false;
     if (TAB === "done" && !isDone(d)) return false;
     if (TAB === "stale" && !staleDays(d)) return false;
-    if (TAB === "week" && !thisWeek(d)) return false;
     if (term && !`${d.org_name} ${d.contact_name}`.includes(term)) return false;
     return true;
   }).sort(byStar);
 }
 
 function renderDeals() {
-  const counts = { week: 0, open: 0, unpaid: 0, stale: 0, done: 0, all: DEALS.length, ignored: 0 };
+  const counts = { open: 0, unpaid: 0, stale: 0, done: 0, all: DEALS.length, ignored: 0 };
   let unpaidSum = 0, unshipped = 0;
   for (const d of DEALS) {
     if (d.ignored_at) { counts.ignored++; continue; }
     if (isDone(d)) counts.done++;
     else counts.open++;
     if (staleDays(d)) counts.stale++;
-    if (thisWeek(d)) counts.week++;
     if (unpaid(d)) {
       counts.unpaid++;
       unpaidSum += Math.max(0, amt(d) - d.paid_amount);
@@ -482,13 +480,6 @@ function toast(text, undo) {
   if (undo) t.querySelector("button").onclick = () => { t.hidden = true; undo(); };
 }
 
-// 이번 주 할 일: 끝나지 않은 거래 중 기한이 이번 주 일요일까지(지난 것 포함)이거나 공이 '우리'인 것
-function weekEnd() {
-  const t = new Date(`${kstYmd()}T00:00:00Z`);
-  t.setUTCDate(t.getUTCDate() + ((7 - t.getUTCDay()) % 7));
-  return t.toISOString().slice(0, 10);
-}
-const thisWeek = (d) => !d.ignored_at && !d.steps.done && ((d.todo_due && d.todo_due <= weekEnd()) || d.ball === "us");
 
 // 들어온 지 하루가 안 된 거래는 색을 달리한다
 const isFresh = (d) => !d.ignored_at && Date.now() - new Date(d.created_at) < 864e5;
