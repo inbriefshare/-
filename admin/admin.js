@@ -250,7 +250,7 @@ $("#sheet-body").addEventListener("submit", async (e) => {
 const COLS = [
   ["quote", "견적"],
   ["confirm", "확정"],
-  ["docs", "서류"],
+  ["docs", "계산서 필요 서류"],
   ["ship", "발송"],
   ["doc_invoice", "계산서"],
   ["paid", "입금"],
@@ -414,7 +414,7 @@ function dealRow(d, more = 0, open = false, rest = []) {
         const title = d.steps[k] ? `${fullDate(d.steps[k].at)} ${d.steps[k].by}` : label;
         return `<td class="c"><button class="tick" role="checkbox" aria-checked="${st}" data-step="${k}" title="${esc(title)}" aria-label="${label}">${st === "true" ? "✓" : st === "mixed" ? "–" : ""}</button></td>`;
       }).join("")}
-      <td class="todo ${d.steps.done ? "" : dueCls(d.todo_due)}">${d.todo || d.todo_due ? `${esc(d.todo)}${d.todo_due ? `<span class="due">${mdOf(d.todo_due)}${d.todo ? "" : " 기한"}</span>` : ""}` : '<span class="muted">—</span>'}</td>
+      ${memoCell(d)}
       <td class="c">${ballCell(d)}</td>
       <td class="c"><button type="button" class="row-x" data-ignore="${d.ignored_at ? 0 : 1}" title="${d.ignored_at ? `되돌리기 (${esc(d.ignored_by || "")} 무시함)` : "무시 (취소선)"}" aria-label="${d.ignored_at ? "되돌리기" : "무시"}">${d.ignored_at ? "↺" : "✕"}</button></td></tr>`;
 }
@@ -426,6 +426,12 @@ function docsOf(d) {
     ["주소", Boolean(d.org_address), "배송 주소: 거래 창에서 입력"],
     ["메일", Boolean(d.org_invoice_email), "계산서 이메일: 거래 창에서 입력"],
   ];
+}
+// 메모·기한 칸: 메모 첫 줄(옛 '다음 할 일'이 남아 있으면 그것 먼저) + 기한
+function memoCell(d) {
+  const text = [d.todo, memoSummary(d.memo)].filter(Boolean).join(" · ");
+  const due = d.todo_due ? `<span class="due">${mdOf(d.todo_due)}${text ? "" : " 기한"}</span>` : "";
+  return `<td class="todo ${d.steps.done ? "" : dueCls(d.todo_due)}" title="${esc(text)}">${text || due ? `${due}${esc(text)}` : '<span class="muted">—</span>'}</td>`;
 }
 function docsCell(d) {
   const list = docsOf(d);
@@ -646,10 +652,13 @@ $("#deal-rows").addEventListener("click", (e) => {
 $("#new-deal").addEventListener("click", () => openDeal(null));
 
 // ───────────────── 오른쪽 상세 창 ─────────────────
-function openSheet(kicker, title, html) {
+function openSheet(kicker, title, html, foot = "", wide = false) {
   $("#sheet-kicker").textContent = kicker;
   $("#sheet-title").textContent = title;
   $("#sheet-body").innerHTML = html;
+  $("#sheet-foot").innerHTML = foot;
+  $("#sheet-foot").hidden = !foot;
+  $("#sheet").classList.toggle("wide", wide);
   $("#sheet").hidden = $("#scrim").hidden = false;
 }
 function closeSheet() {
@@ -665,7 +674,6 @@ function dealForm(d) {
   return `
   <form id="deal-form" class="grid">
     <div class="todo-box grid">
-      <div class="field"><label for="f-todo">다음 할 일</label><input id="f-todo" class="input" maxlength="100" value="${v(d?.todo)}" placeholder="예: 계산서 발행, 결제 확인, 고유번호증 받기"></div>
       <div class="grid two">
         <div class="field"><label for="f-todo-due">기한</label><input id="f-todo-due" class="input" type="date" value="${v(d?.todo_due)}"></div>
         <div class="field"><label for="f-inv-date">계산서 발행 예정일</label><input id="f-inv-date" class="input" type="date" value="${v(d?.invoice_date)}"></div>
@@ -701,11 +709,19 @@ function dealForm(d) {
       <div class="field"><label for="f-addr">배송 주소</label><input id="f-addr" class="input" value="${v(d?.org_address)}"></div>
       <div class="field"><label for="f-inv">계산서 이메일</label><input id="f-inv" class="input" value="${v(d?.org_invoice_email)}"></div>
     </div>
-    <div class="field"><label for="f-memo">이 거래 메모</label><textarea id="f-memo" class="textarea">${v(d?.memo)}</textarea></div>
-    <div id="f-err" class="alert alert-err" hidden></div>
-    <div class="row-actions"><button class="btn btn-primary">${d ? "저장" : "등록"}</button>
-      ${d ? `<button type="button" class="btn" id="f-pdf">견적서 PDF</button><button type="button" class="btn" id="f-label">택배 라벨 인쇄</button><button type="button" class="btn btn-danger" id="f-del" style="margin-left:auto">삭제</button>` : ""}</div>
   </form>`;
+}
+// 메모: 예전 '다음 할 일'에 적힌 글이 있으면 메모 맨 위로 옮겨 보여 준다 (저장하면 메모에 남음, 지우지 않음)
+function memoField(d) {
+  const todo = (d?.todo || "").trim();
+  const memo = d?.memo || "";
+  const val = todo && !memo.includes(todo) ? `할 일: ${todo}${memo ? "\n" + memo : ""}` : memo;
+  return `<div class="field memo-field"><label for="f-memo">메모 <span class="hint">할 일·통화 내용·특이사항 모두 여기에</span></label><textarea id="f-memo" class="textarea" form="deal-form" placeholder="예: 12/15까지 고유번호증 받기 · 계산서는 1월에 발행 요청">${esc(val)}</textarea></div>`;
+}
+function dealActions(d) {
+  return `<div id="f-err" class="alert alert-err" hidden></div>
+    <div class="row-actions"><button class="btn btn-primary" form="deal-form">${d ? "저장" : "등록"}</button>
+      ${d ? `<button type="button" class="btn" id="f-pdf">견적서 PDF</button><button type="button" class="btn" id="f-label">택배 라벨 인쇄</button><button type="button" class="btn btn-danger" id="f-del" style="margin-left:auto">삭제</button>` : ""}</div>`;
 }
 function formValues() {
   const qty = {}, prices = {};
@@ -728,7 +744,7 @@ function formValues() {
     address: $("#f-addr").value,
     invoiceEmail: $("#f-inv").value,
     memo: $("#f-memo").value,
-    todo: $("#f-todo").value,
+    todo: "",
     todoDue: $("#f-todo-due").value,
     invoiceDate: $("#f-inv-date").value,
     production: $("#f-prod").checked,
@@ -737,23 +753,39 @@ function formValues() {
 }
 
 function openDeal(d, focusDocs) {
-  const steps = d
-    ? `<div><p class="section-title">진행 단계 <span class="hint">체크하면 날짜와 이름이 남습니다</span></p><div class="steps">${[...COLS.filter(([k]) => k !== "done" && k !== "docs").flatMap((c) => (c[0] === "ship" && d.production ? [["print", "인쇄"], c] : [c])), ...DOCS.filter(([k]) => !COLS.some(([c]) => c === k)), ["done", "완료"]]
-        .map(([k, label]) => {
-          const s = d.steps[k];
-          return `<label class="step"><button type="button" class="tick" role="checkbox" aria-checked="${s ? "true" : "false"}" data-step="${k}">${s ? "✓" : ""}</button><span>${label}<small>${s ? `${fullDate(s.at)} · ${esc(s.by)}` : "&nbsp;"}</small></span></label>`;
-        })
-        .join("")}</div></div>
-      <div id="money">${moneyHtml(d)}</div>
+  const tick = (k, label, extra = "") => {
+    const s = d.steps[k];
+    return `<label class="step"><button type="button" class="tick" role="checkbox" aria-checked="${s ? "true" : "false"}" data-step="${k}">${s ? "✓" : ""}</button><span>${label}<small title="${s ? esc(`${fullDate(s.at)} ${s.by}`) : ""}">${s ? `${ymd(s.at)} · ${esc(s.by)}` : extra || "&nbsp;"}</small></span></label>`;
+  };
+  const flow = d
+    ? [...COLS.filter(([k]) => k !== "done" && k !== "docs").flatMap((c) => (c[0] === "ship" && d.production ? [["print", "인쇄"], c] : [c])), ...DOCS.filter(([k]) => k !== "doc_regno" && !COLS.some(([c]) => c === k)), ["done", "완료"]]
+    : [];
+  const need = (ok, label, field) => `<button type="button" class="need ${ok ? "ok" : ""}" data-focus="${field}"><b>${ok ? "✓" : "!"}</b><span>${label}<small>${ok ? "입력됨" : "비어 있음 · 눌러서 입력"}</small></span></button>`;
+  const top = d
+    ? `<div class="deal-top">
+        <section><p class="section-title">진행 단계 <span class="hint">체크하면 날짜와 이름이 남습니다</span></p><div class="steps steps-row">${flow.map(([k, l]) => tick(k, l)).join("")}</div></section>
+        <section class="need-box"><p class="section-title">계산서 필요 서류</p><div class="steps need-row">${tick("doc_regno", "고유번호증", d.has_regno_file ? "파일 있음" : "")}${need(Boolean(d.org_address), "배송 주소", "f-addr")}${need(Boolean(d.org_invoice_email), "계산서 이메일", "f-inv")}</div></section>
+      </div>`
+    : "";
+  const right = d
+    ? `${memoField(d)}
+      <div id="money" class="card-box">${moneyHtml(d)}</div>
       ${historyHtml(d)}
       <div class="file-drop" id="file-drop"><p class="section-title">파일 <span class="hint">통장사본·계약서·받은 서류 등, 한 파일 3MB까지</span></p><ul class="files" id="files"><li class="hint">불러오는 중…</li></ul>
         <div class="file-drop-row"><label class="btn">파일 올리기<input type="file" id="file-input" multiple hidden></label><span class="hint">또는 여기로 파일을 끌어다 놓으세요</span><span class="hint" id="file-status"></span></div><div id="file-err" class="alert alert-err" hidden style="margin-top:8px"></div></div>
       <div><p class="section-title">기관 <button type="button" class="link" id="open-org">메모·지난 거래 보기${d.note_count ? ` (${d.note_count})` : ""}</button></p></div>`
-    : "";
-  openSheet(d ? `${{ chatbot: "챗봇 접수", sheet: "챗봇 접수(시트에서 가져옴)", sheet_demand: "수요 문의 시트에서 가져옴" }[d.source] || "직접 등록"} · ${fullDate(d.created_at)}${d.quote_no ? " · " + d.quote_no : ""}` : "새 기관 등록", d ? d.org_name : "새 거래", steps + dealForm(d));
+    : memoField(null);
+  openSheet(
+    d ? `${{ chatbot: "챗봇 접수", sheet: "챗봇 접수(시트에서 가져옴)", sheet_demand: "수요 문의 시트에서 가져옴" }[d.source] || "직접 등록"} · ${fullDate(d.created_at)}${d.quote_no ? " · " + d.quote_no : ""}` : "새 기관 등록",
+    d ? `${d.org_name}  ·  ${qtyText(d)}권 · ${won(amt(d))}원${TYPES[d.deal_type] ? ` · ${TYPES[d.deal_type]}` : ""}` : "새 거래",
+    `${top}<div class="deal-cols"><div class="deal-col">${dealForm(d)}</div><div class="deal-col">${right}</div></div>`,
+    dealActions(d),
+    true,
+  );
+  document.querySelectorAll("#sheet-body .need").forEach((b) => b.addEventListener("click", () => $(`#${b.dataset.focus}`).focus()));
 
   if (d) {
-    $("#sheet-body .steps").addEventListener("click", async (e) => {
+    $("#sheet-body .deal-top").addEventListener("click", async (e) => {
       const t = e.target.closest(".tick");
       if (!t) return;
       // 창은 다시 그리지 않고 그 칸만 바로 바꾼다 (적고 있던 내용이 지워지지 않게)
