@@ -6,7 +6,6 @@ import { computeCustomQuote, PRODUCTS } from "./_business.js";
 import { buildQuotePdf, buildSimpleQuotePdf } from "./_quotePdf.js";
 import { checkPasscode, currentUser, loginCookie, logoutCookie } from "./_auth.js";
 import { dbConfigured, q, upsertOrg } from "./_db.js";
-import { invConfigured, workbookShipments } from "./_inv.js";
 
 // 거래 줄의 체크 칸. "done"(완료)을 체크하면 다른 칸과 상관없이 끝난 거래로 본다.
 export const STEPS = ["quote", "confirm", "print", "ship", "paid", "doc_statement", "doc_invoice", "doc_cert", "doc_regno", "done"];
@@ -17,7 +16,6 @@ const DEAL_SQL = `select d.*, c.code as company_code, c.name as company_name, o.
   exists(select 1 from deal_files f where f.deal_id = d.id and f.name ~ '고유번호|사업자') as has_regno_file,
   coalesce((select json_agg(x order by x.paid_on, x.id) from (select id, amount, paid_on, memo, created_by from payments where deal_id = d.id) x), '[]') as payments,
   coalesce((select json_agg(x order by x.plan_date, x.id) from (select id, amount, plan_date, issued_at, issued_by from invoices where deal_id = d.id) x), '[]') as invoices,
-  coalesce((select json_agg(x order by x.ship_date) from (select ship_key, ship_date, qty, note, linked_by from ship_links where deal_id = d.id) x), '[]') as shipments,
   coalesce((select json_agg(x order by x.created_at desc) from (select m.id, m.created_at, m.source, m.quote_no, m.qty, m.total, m.memo, mo.name as org_name from deals m join orgs mo on mo.id = m.org_id where m.merged_into = d.id) x), '[]') as merged
   from deals d join orgs o on o.id = d.org_id left join companies c on c.id = d.company_id`;
 
@@ -179,7 +177,7 @@ export default async function handler(req, res) {
     return sendPdf(res, pdf, fileSafe(`견적서_${company.name || "인브리프"}_${customer.org}_${quoteNo}.pdf`));
   }
 
-  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore", "star", "ball", "quoteLog", "quoteLogPdf", "addPayment", "deletePayment", "addInvoice", "issueInvoice", "deleteInvoice", "merge", "unmerge", "syncShipments", "shipCandidates", "linkShipment", "unlinkShipment"].includes(body.action)) {
+  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore", "star", "ball", "quoteLog", "quoteLogPdf", "addPayment", "deletePayment", "addInvoice", "issueInvoice", "deleteInvoice", "merge", "unmerge"].includes(body.action)) {
     if (!dbConfigured()) return res.status(503).json({ ok: false, message: "DB가 아직 연결되지 않았습니다." });
     try {
       return await dataAction(body, user, res);
@@ -289,47 +287,6 @@ async function afterMoney(dealId) {
   await autoSteps(dealId);
   const d = await q(`${DEAL_SQL} where d.id = $1`, [dealId]);
   return d.rows[0];
-}
-
-// ── 재고관리 출고 연결
-// 같은 기관 알아보기 (화면의 orgKey와 같은 규칙): 띄어쓰기·괄호·(사)/사단법인·'시지회/지회' 차이 무시
-const orgKey = (n) => String(n || "").replace(/\(사\)|사단법인/g, "").replace(/[(（][^)）]*[)）]/g, "").replace(/\s+/g, "").replace(/시지회/g, "지회");
-const qtyOf = (q) => ["v1", "v2", "v3"].map((k) => Number(q?.[k]) || 0);
-// 거래 권수와 출고 권수가 권별로 1권 이내면 같은 건으로 본다 (1권 더 보내는 샘플분)
-const qtyClose = (a, b) => !qtyOf(a).some(Boolean) || qtyOf(a).every((x, i) => Math.abs(x - qtyOf(b)[i]) <= 1); // 거래 권수를 모르면(0) 이름만으로
-// 출고 비고(거래처)가 기관명에 들어 있으면 후보. 예: '성가정' → '성가정노인종합복지관'
-const noteMatches = (note, orgName) => {
-  const n = orgKey(note), o = orgKey(orgName);
-  return n.length >= 2 && o.length >= 2 && (o.includes(n) || n.includes(o));
-};
-const SKIP_NOTE = /정정|오입력/;
-const kstMark = (ymd, by) => ({ at: `${ymd}T09:00:00+09:00`, by });
-
-async function linkShip(dealId, s, by) {
-  await q(`insert into ship_links (ship_key, deal_id, ship_date, qty, note, linked_by) values ($1,$2,$3,$4,$5,$6) on conflict (ship_key) do nothing`, [s.key, dealId, s.date, JSON.stringify(s.qty), s.note, by]);
-  // '발송'이 비어 있으면 출고일로 체크 (이미 사람이 체크했으면 그대로 둔다)
-  await q(`update deals set steps = jsonb_set(steps, '{ship}', $2::jsonb), updated_at = now() where id = $1 and not (steps ? 'ship')`, [dealId, JSON.stringify(kstMark(s.date, "재고관리"))]);
-  await autoSteps(dealId);
-}
-
-// 아직 연결 안 된 출고 중, 거래처 비고로 찾은 후보 거래가 딱 하나이고 권수가 맞으면 자동 연결
-async function syncShipments() {
-  const ships = await workbookShipments();
-  const linked = new Set((await q(`select ship_key from ship_links`)).rows.map((r) => r.ship_key));
-  const deals = (await q(`select d.id, d.qty, d.created_at, d.steps, o.name as org_name from deals d join orgs o on o.id = d.org_id where d.merged_into is null and d.ignored_at is null`)).rows;
-  const taken = new Set((await q(`select distinct deal_id from ship_links`)).rows.map((r) => r.deal_id));
-  const skips = new Set((await q(`select ship_key || '#' || deal_id as k from ship_skips`)).rows.map((r) => r.k));
-  let n = 0;
-  for (const s of ships) {
-    if (linked.has(s.key) || SKIP_NOTE.test(s.note)) continue;
-    const shipDay = new Date(`${s.date}T23:59:59+09:00`);
-    const cands = deals.filter((d) => !taken.has(d.id) && !skips.has(`${s.key}#${d.id}`) && noteMatches(s.note, d.org_name) && new Date(d.created_at) <= shipDay && qtyClose(d.qty, s.qty));
-    if (cands.length !== 1) continue;
-    await linkShip(cands[0].id, s, "자동");
-    taken.add(cands[0].id);
-    n++;
-  }
-  return n;
 }
 
 async function dataAction(body, user, res) {
@@ -500,42 +457,6 @@ async function dataAction(body, user, res) {
     case "unmerge": {
       await q(`update deals set merged_into = null, updated_at = now() where id = $1`, [id]);
       return res.status(200).json({ ok: true });
-    }
-    case "syncShipments": {
-      if (!invConfigured()) return res.status(200).json({ ok: true, configured: false, linked: 0 });
-      return res.status(200).json({ ok: true, configured: true, linked: await syncShipments() });
-    }
-    // 거래 창: 이 거래에 연결할 만한 출고 (아직 아무 거래에도 연결 안 된 것, 거래처 비고가 비슷한 것 먼저)
-    case "shipCandidates": {
-      if (!invConfigured()) return res.status(200).json({ ok: true, configured: false, ships: [] });
-      const d = (await q(`select d.qty, o.name as org_name from deals d join orgs o on o.id = d.org_id where d.id = $1`, [id])).rows[0];
-      const linked = new Set((await q(`select ship_key from ship_links`)).rows.map((r) => r.ship_key));
-      const ships = (await workbookShipments())
-        .filter((s) => !linked.has(s.key) && !SKIP_NOTE.test(s.note))
-        .map((s) => ({ ...s, match: d ? noteMatches(s.note, d.org_name) : false, qtyOk: d ? qtyClose(d.qty, s.qty) : false }))
-        .sort((a, b) => b.match - a.match || b.date.localeCompare(a.date))
-        .slice(0, 15);
-      return res.status(200).json({ ok: true, configured: true, ships });
-    }
-    case "linkShipment": {
-      const s = (await workbookShipments()).find((x) => x.key === String(body.key));
-      if (!s) return res.status(404).json({ ok: false, message: "재고관리에서 그 출고를 찾지 못했습니다." });
-      await q(`delete from ship_skips where ship_key = $1 and deal_id = $2`, [s.key, id]);
-      await linkShip(id, s, user.name);
-      const d = await q(`${DEAL_SQL} where d.id = $1`, [id]);
-      return res.status(200).json({ ok: true, deal: d.rows[0] });
-    }
-    case "unlinkShipment": {
-      const r = await q(`delete from ship_links where ship_key = $1 returning deal_id`, [String(body.key)]);
-      const dealId = r.rows[0]?.deal_id;
-      // 연결로 자동 체크했던 '발송'만 푼다 (남은 연결이 없을 때)
-      if (dealId) {
-        await q(`insert into ship_skips (ship_key, deal_id) values ($1, $2) on conflict do nothing`, [String(body.key), dealId]);
-        await q(`update deals set steps = steps - 'ship' where id = $1 and steps->'ship'->>'by' = '재고관리' and not exists (select 1 from ship_links where deal_id = $1)`, [dealId]);
-        await q(`update deals set steps = steps - 'done' where id = $1 and steps->'done'->>'by' = '자동' and not (steps ? 'ship')`, [dealId]);
-      }
-      const d = dealId ? await q(`${DEAL_SQL} where d.id = $1`, [dealId]) : { rows: [] };
-      return res.status(200).json({ ok: true, deal: d.rows[0] });
     }
     case "deleteDeal": {
       await q(`delete from deals where id = $1`, [id]);

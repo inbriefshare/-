@@ -215,5 +215,3 @@ button,input,select,textarea{font:inherit;color:inherit}
 .money-add .input{min-width:0}
 .money-add input[type=date]{flex:0 0 140px}
 .money-add .btn{flex:none}
-.src.ship{background:#e9f7ef;color:#1d7a46}
-.src.ship.warn{background:#fff1e6;color:#b4530b}

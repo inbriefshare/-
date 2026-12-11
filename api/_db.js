@@ -138,19 +138,6 @@ create table if not exists invoices (
   created_at timestamptz not null default now()
 );
 create index if not exists invoices_deal on invoices(deal_id);
--- 재고관리 출고와 거래 연결 (출고 묶음 key → 거래). 재고관리 DB는 읽기만 하고 연결 정보는 여기에 둔다.
-create table if not exists ship_links (
-  ship_key text primary key,
-  deal_id int not null references deals(id) on delete cascade,
-  ship_date text not null default '',
-  qty jsonb not null default '{}',
-  note text not null default '',
-  linked_by text not null default '',
-  created_at timestamptz not null default now()
-);
-create index if not exists ship_links_deal on ship_links(deal_id);
--- 사람이 '연결 해제'한 출고-거래 짝은 다시 자동 연결하지 않는다
-create table if not exists ship_skips (ship_key text not null, deal_id int not null references deals(id) on delete cascade, primary key (ship_key, deal_id));
 -- 예전 '입금된 금액' 칸 값은 입금 내역 한 줄로 옮긴다 (값은 그대로 두고, 내역이 하나도 없을 때만)
 insert into payments (deal_id, amount, memo, created_by)
   select id, paid_amount, '예전 입금 금액 칸', '' from deals d where paid_amount > 0 and not exists (select 1 from payments p where p.deal_id = d.id);
