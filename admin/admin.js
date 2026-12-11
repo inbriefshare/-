@@ -390,17 +390,6 @@ function renderDeals() {
 }
 
 // 접힌 하위 거래의 상태 요약: '외 2건 · 완료 1'
-// 재고관리 출고가 연결된 거래: '출고 12/10'. 거래 권수와 권별 2권 이상 차이 나면 경고(1권 차이는 샘플분이라 정상)
-function shipQtyOk(d) {
-  if (!d.shipments?.length || !qtySum(d)) return true;
-  return ["v1", "v2", "v3"].every((k) => Math.abs((d.qty?.[k] || 0) - d.shipments.reduce((s, x) => s + (x.qty?.[k] || 0), 0)) <= 1);
-}
-function shipBadge(d) {
-  if (!d.shipments?.length) return "";
-  const last = d.shipments[d.shipments.length - 1];
-  const ok = shipQtyOk(d);
-  return `<span class="src ship ${ok ? "" : "warn"}" title="${esc(`재고관리 출고 ${d.shipments.map((x) => `${x.ship_date} ${qtyText(x)}권 (${x.note})`).join(", ")}${ok ? "" : " · 거래 권수와 다릅니다"}`)}">출고 ${mdOf(last.ship_date)}${ok ? "" : " · 권수 확인"}</span>`;
-}
 function restSummary(rest) {
   const done = rest.filter(isDone).length;
   return done ? ` · 완료 ${done}` : "";
@@ -413,7 +402,7 @@ function dealRow(d, more = 0, open = false, rest = []) {
   return `<tr data-id="${d.id}" class="${cls}">
       <td class="c">${more < 0 ? "" : `<button type="button" class="row-star" data-star="${d.starred_at ? 0 : 1}" aria-pressed="${Boolean(d.starred_at)}" title="${d.starred_at ? `관심 기관 해제 (${esc(d.starred_by || "")} 표시)` : "관심 기관으로 맨 위에 올리기"}" aria-label="별표">${d.starred_at ? "★" : "☆"}</button>`}</td>
       <td>${ymd(d.created_at)}</td>
-      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${TYPES[d.deal_type] ? `<span class="src type">${TYPES[d.deal_type]}</span>` : ""}${d.merged?.length ? `<span class="note-badge" title="합친 견적 이력">이력 ${d.merged.length}</span>` : ""}${d.production ? `<span class="src prod">제작 · ${d.steps.print ? "인쇄 완료" : "인쇄 전"}</span>` : ""}${shipBadge(d)}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${esc(orgKey(d.org_name))}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건${restSummary(rest)}`}</button>` : ""}</td>
+      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${TYPES[d.deal_type] ? `<span class="src type">${TYPES[d.deal_type]}</span>` : ""}${d.merged?.length ? `<span class="note-badge" title="합친 견적 이력">이력 ${d.merged.length}</span>` : ""}${d.production ? `<span class="src prod">제작 · ${d.steps.print ? "인쇄 완료" : "인쇄 전"}</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${esc(orgKey(d.org_name))}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건${restSummary(rest)}`}</button>` : ""}</td>
       <td class="contact">${esc(d.contact_name)}${d.phone ? `<a href="${telHref(d.phone)}" class="tel">${esc(d.phone)}</a>` : ""}</td>
       <td class="num">${qtyText(d)}</td>
       <td class="num">${d.contract_amount != null && d.contract_amount !== d.total ? `<span class="amt-fixed" title="확정 금액 (견적 ${won(d.total)}원)">${won(d.contract_amount)}<small>확정</small></span>` : won(d.total)}</td>
@@ -422,8 +411,7 @@ function dealRow(d, more = 0, open = false, rest = []) {
         if (k === "docs") return `<td class="c">${docsCell(d)}</td>`;
         if (k === "paid" && !d.steps.paid && d.paid_amount > 0) return `<td class="c">${payCell(d)}</td>`;
         const st = stepState(d, k);
-        let title = d.steps[k] ? `${fullDate(d.steps[k].at)} ${d.steps[k].by}` : label;
-        if (k === "ship" && d.shipments?.length) title += `\n재고관리 출고: ${d.shipments.map((x) => `${mdOf(x.ship_date)} ${qtyText(x)}권`).join(", ")}`;
+        const title = d.steps[k] ? `${fullDate(d.steps[k].at)} ${d.steps[k].by}` : label;
         return `<td class="c"><button class="tick" role="checkbox" aria-checked="${st}" data-step="${k}" title="${esc(title)}" aria-label="${label}">${st === "true" ? "✓" : st === "mixed" ? "–" : ""}</button></td>`;
       }).join("")}
       <td class="todo ${d.steps.done ? "" : dueCls(d.todo_due)}">${d.todo || d.todo_due ? `${esc(d.todo)}${d.todo_due ? `<span class="due">${mdOf(d.todo_due)}${d.todo ? "" : " 기한"}</span>` : ""}` : '<span class="muted">—</span>'}</td>
@@ -522,18 +510,6 @@ function notifyNew() {
     if (d) openDeal(d);
   };
 }
-// 재고관리 출고 자동 연결: 목록을 처음 불러올 때와 그 뒤 10분마다 한 번
-let lastShipSync = 0;
-async function syncShipments() {
-  if (Date.now() - lastShipSync < 10 * 60000) return;
-  lastShipSync = Date.now();
-  const r = await api({ action: "syncShipments" }).catch(() => null);
-  const j = await r?.json().catch(() => ({}));
-  if (j?.linked) {
-    await loadDeals(true);
-    toast(`재고관리 출고 ${j.linked}건을 거래에 연결하고 '발송'을 체크했습니다`);
-  }
-}
 async function loadDeals(quiet) {
   const r = await api({ action: "list" });
   const j = await r.json().catch(() => ({}));
@@ -541,7 +517,6 @@ async function loadDeals(quiet) {
   // 합쳐진 거래는 대표 거래의 '견적 이력'으로만 보인다
   DEALS = j.deals.filter((d) => !d.merged_into);
   notifyNew();
-  setTimeout(syncShipments, 0);
   // 견적서 화면 기관명 칸에서 고를 수 있게 (같은 이름이면 그 기관 거래에 연결되고 '견적'이 체크된다)
   const dl = $("#org-list");
   if (dl) dl.innerHTML = [...new Set(DEALS.filter((d) => !d.ignored_at).map((d) => d.org_name))].map((n) => `<option value="${esc(n)}">`).join("");
@@ -769,7 +744,6 @@ function openDeal(d, focusDocs) {
           return `<label class="step"><button type="button" class="tick" role="checkbox" aria-checked="${s ? "true" : "false"}" data-step="${k}">${s ? "✓" : ""}</button><span>${label}<small>${s ? `${fullDate(s.at)} · ${esc(s.by)}` : "&nbsp;"}</small></span></label>`;
         })
         .join("")}</div></div>
-      <div id="ships">${shipsHtml(d)}</div>
       <div id="money">${moneyHtml(d)}</div>
       ${historyHtml(d)}
       <div class="file-drop" id="file-drop"><p class="section-title">파일 <span class="hint">통장사본·계약서·받은 서류 등, 한 파일 3MB까지</span></p><ul class="files" id="files"><li class="hint">불러오는 중…</li></ul>
@@ -798,7 +772,6 @@ function openDeal(d, focusDocs) {
     $("#open-org").addEventListener("click", () => openOrg(d.org_id));
     wireFiles(d);
     wireMoney(d);
-    wireShips(d);
     wireHistory(d);
     $("#f-label").addEventListener("click", () => {
       const addr = $("#f-addr").value.trim();
@@ -884,46 +857,6 @@ function wireMoney(d) {
     if (b.dataset.delPay) return confirm("이 입금 기록을 지울까요?") && run({ action: "deletePayment", id: Number(b.dataset.delPay) });
     if (b.dataset.delInv) return confirm("이 계산서 줄을 지울까요?") && run({ action: "deleteInvoice", id: Number(b.dataset.delInv) });
     if (b.dataset.issue) return run({ action: "issueInvoice", id: Number(b.dataset.issue), value: b.dataset.v === "1" });
-  });
-}
-
-// ── 재고관리 출고: 연결된 출고, 그리고 직접 찾아 연결하기
-function shipsHtml(d) {
-  const list = d.shipments || [];
-  return `<p class="section-title">재고관리 출고 <span class="hint">재고관리에 출고를 등록하면 거래처 비고로 찾아 자동 연결하고 '발송'을 체크합니다</span></p>
-    <ul class="money-list">${list
-      .map((x) => `<li><span>${mdOf(x.ship_date)}</span><b>${qtyText(x)}권</b><span class="hint">${esc(x.note)} · ${x.linked_by === "자동" ? "자동 연결" : `${esc(x.linked_by)} 연결`}</span><button type="button" class="link" data-unlink="${esc(x.ship_key)}">연결 해제</button></li>`)
-      .join("")}</ul>
-    ${list.length && !shipQtyOk(d) ? '<p class="alert alert-err" style="margin:0 0 8px">출고 권수가 거래 권수와 2권 이상 다릅니다. 확인해 주세요.</p>' : ""}
-    <button type="button" class="link" id="ship-find">${list.length ? "다른 출고도 연결하기" : "연결할 출고 찾기"}</button>
-    <ul class="money-list" id="ship-cands" hidden></ul><div id="ship-err" class="alert alert-err" hidden style="margin-top:8px"></div>`;
-}
-function wireShips(d) {
-  const box = $("#ships");
-  box.addEventListener("click", async (e) => {
-    const b = e.target.closest("button");
-    if (!b) return;
-    if (b.id === "ship-find") {
-      const ul = $("#ship-cands");
-      ul.hidden = false;
-      ul.innerHTML = '<li class="hint">재고관리에서 불러오는 중…</li>';
-      const r = await api({ action: "shipCandidates", id: d.id });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) return showErr($("#ship-err"), j.message || "불러오지 못했습니다.");
-      if (j.configured === false) return (ul.innerHTML = '<li class="hint">재고관리 연결이 아직 설정되지 않았습니다.</li>');
-      ul.innerHTML =
-        j.ships
-          .map((x) => `<li class="${x.match ? "" : "other"}"><span>${mdOf(x.date)}</span><b>${qtyText(x)}권</b><span class="hint">${esc(x.note || "비고 없음")}${x.match ? " · 이름 일치" : ""}${x.qtyOk ? " · 권수 일치" : ""}</span><button type="button" class="link" data-link="${esc(x.key)}">이 거래에 연결</button></li>`)
-          .join("") || '<li class="hint">연결할 출고가 없습니다.</li>';
-      return;
-    }
-    const body = b.dataset.link ? { action: "linkShipment", id: d.id, key: b.dataset.link } : b.dataset.unlink ? { action: "unlinkShipment", key: b.dataset.unlink } : null;
-    if (!body) return;
-    const r = await api(body);
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.deal) return showErr($("#ship-err"), j.message || "처리하지 못했습니다.");
-    replaceDeal(j.deal);
-    openDeal(j.deal);
   });
 }
 
