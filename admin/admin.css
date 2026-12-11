@@ -66,7 +66,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 .login-card h2{margin:0;font-size:1.375rem}
 @media (max-width:1100px){.split{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.rail{position:sticky;height:auto;flex-direction:row;align-items:center;padding:8px 12px;z-index:20;gap:8px;overflow-x:auto}.brand{padding:0 8px}.brand small,.rail-foot{display:none}.nav{display:flex}.topbar{padding:0 16px}.page{padding:16px}.login{grid-template-columns:1fr}.login-side{padding:24px}.grid.two,.grid.three{grid-template-columns:1fr}}
-.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:24px}
+.kpis{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);margin-bottom:24px}
+.kpi-books{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.kpi-books span{display:block;font-size:.75rem;font-weight:700;color:var(--ink-2);margin-top:4px}
+.kpi-books .value{margin-top:0}
 .kpi{padding:16px 24px;border-left:1px solid var(--rule)}
 .kpi:first-child{border-left:0}
 .kpi .label{font-size:.8125rem;color:var(--ink-3);font-weight:500}
