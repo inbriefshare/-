@@ -60,7 +60,7 @@ async function dealFields(body, user) {
     shipping,
     total: quote.total,
     due_date: clean(body.dueDate, 30),
-    memo: String(body.memo ?? "").replace(/\r\n?/g, "\n").trim().slice(0, 1000),
+    memo: String(body.memo ?? "").replace(/\r\n?/g, "\n").trim().slice(0, 4000),
     // 다음 할 일·기한, 계산서 발행 예정일 (날짜는 'YYYY-MM-DD' 글자로 둔다: 시간대 때문에 하루 밀리지 않게)
     todo: clean(body.todo, 100),
     todo_due: ymdOnly(body.todoDue),

@@ -75,7 +75,7 @@
             <table class="table deals">
               <thead><tr>
                 <th class="c" style="width:36px" aria-label="별표"></th><th>접수일</th><th>기관</th><th>담당자</th><th class="num">1·2·3권</th><th class="num">금액</th>
-                <th class="c">견적</th><th class="c">확정</th><th class="c" style="width:96px" title="고유번호증 · 배송 주소 · 계산서 이메일">서류</th><th class="c">발송</th><th class="c" style="width:84px">계산서</th><th class="c">입금</th><th class="c">완료</th><th>다음 할 일·기한</th><th class="c" style="width:76px" title="지금 누가 움직여야 하나">공</th><th class="c" style="width:48px"></th>
+                <th class="c">견적</th><th class="c">확정</th><th class="c" style="width:96px" title="고유번호증 · 배송 주소 · 계산서 이메일">계산서<br>필요 서류</th><th class="c">발송</th><th class="c" style="width:84px">계산서</th><th class="c">입금</th><th class="c">완료</th><th>메모·기한</th><th class="c" style="width:76px" title="지금 누가 움직여야 하나">공</th><th class="c" style="width:48px"></th>
               </tr></thead>
               <tbody id="deal-rows"></tbody>
             </table>
@@ -137,6 +137,7 @@
 <aside class="sheet" id="sheet" hidden aria-modal="true" role="dialog">
   <div class="sheet-head"><div><div class="hint" id="sheet-kicker"></div><h2 id="sheet-title"></h2></div><button type="button" class="sheet-close" id="sheet-close" aria-label="닫기">✕</button></div>
   <div class="sheet-body" id="sheet-body"></div>
+  <div class="sheet-foot" id="sheet-foot" hidden></div>
 </aside>
 <div class="toast" id="toast" hidden role="status"></div>
 <script src="/admin/admin.js" defer></script>
