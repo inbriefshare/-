@@ -350,17 +350,14 @@ function filtered() {
 
 function renderDeals() {
   const counts = { open: 0, unpaid: 0, stale: 0, done: 0, all: DEALS.length, ignored: 0 };
-  let unpaidSum = 0, unshipped = 0;
+  const unshipped = { v1: 0, v2: 0, v3: 0 };
   for (const d of DEALS) {
     if (d.ignored_at) { counts.ignored++; continue; }
     if (isDone(d)) counts.done++;
     else counts.open++;
     if (staleDays(d)) counts.stale++;
-    if (unpaid(d)) {
-      counts.unpaid++;
-      unpaidSum += Math.max(0, amt(d) - d.paid_amount);
-    }
-    if (!d.steps.done && d.steps.confirm && !d.steps.ship) unshipped += ["v1", "v2", "v3"].reduce((s, k) => s + (d.qty?.[k] || 0), 0);
+    if (unpaid(d)) counts.unpaid++;
+    if (!d.steps.done && d.steps.confirm && !d.steps.ship) for (const k in unshipped) unshipped[k] += d.qty?.[k] || 0;
   }
   document.querySelectorAll("#tabs button").forEach((b) => {
     b.setAttribute("aria-pressed", b.dataset.tab === TAB);
@@ -368,8 +365,7 @@ function renderDeals() {
   });
   $("#kpis").innerHTML = `
     <div class="kpi"><div class="label">진행 중</div><div class="value">${won(counts.open)}<small>건</small></div></div>
-    <div class="kpi ${unpaidSum ? "alert" : ""}"><div class="label">입금 대기 금액</div><div class="value">${won(unpaidSum)}<small>원</small></div></div>
-    <div class="kpi"><div class="label">확정됐지만 아직 안 보낸 책</div><div class="value">${won(unshipped)}<small>권</small></div></div>`;
+    <div class="kpi"><div class="label">확정됐지만 아직 안 보낸 책 <span class="hint">합계 ${won(unshipped.v1 + unshipped.v2 + unshipped.v3)}권</span></div><div class="kpi-books">${["v1", "v2", "v3"].map((k, i) => `<div><span>${i + 1}권</span><div class="value">${won(unshipped[k])}<small>권</small></div></div>`).join("")}</div></div>`;
   const rows = filtered();
   $("#deals-empty").hidden = rows.length > 0;
   // 같은 기관은 한 줄로 묶는다. 맨 위(별표·최근) 거래가 대표 줄이고, 나머지는 펼치면 아래에 보인다.
