@@ -280,9 +280,6 @@ function stepState(d, key) {
   return d.steps[key] ? "true" : "false";
 }
 const isDone = (d) => Boolean(d.steps.done);
-// 확인 필요: 진행 단계가 하나도 체크되지 않은 채 30일이 지난 거래 (이미 끝났는데 체크를 안 한 지난 거래일 가능성). 진행 중 숫자에서 뺀다.
-const CHECK_DAYS = 30;
-const needsCheck = (d) => !d.ignored_at && !Object.keys(d.steps || {}).length && Date.now() - new Date(d.created_at) > CHECK_DAYS * 864e5;
 // 확정 금액(계약 금액)이 있으면 그것, 없으면 견적 금액
 const amt = (d) => (d.contract_amount ?? d.total) || 0;
 const man = (n) => (n >= 10000 ? `${Math.round(n / 1000) / 10}만` : won(n));
@@ -342,8 +339,7 @@ function filtered() {
   return DEALS.filter((d) => {
     if (TAB === "ignored") { if (!d.ignored_at) return false; }
     else if (d.ignored_at && TAB !== "all") return false;
-    if (TAB === "open" && (isDone(d) || needsCheck(d))) return false;
-    if (TAB === "check" && !needsCheck(d)) return false;
+    if (TAB === "open" && isDone(d)) return false;
     if (TAB === "unpaid" && !unpaid(d)) return false;
     if (TAB === "done" && !isDone(d)) return false;
     if (TAB === "stale" && !staleDays(d)) return false;
@@ -354,12 +350,11 @@ function filtered() {
 }
 
 function renderDeals() {
-  const counts = { week: 0, open: 0, unpaid: 0, stale: 0, check: 0, done: 0, all: DEALS.length, ignored: 0 };
+  const counts = { week: 0, open: 0, unpaid: 0, stale: 0, done: 0, all: DEALS.length, ignored: 0 };
   let unpaidSum = 0, unshipped = 0;
   for (const d of DEALS) {
     if (d.ignored_at) { counts.ignored++; continue; }
     if (isDone(d)) counts.done++;
-    else if (needsCheck(d)) counts.check++;
     else counts.open++;
     if (staleDays(d)) counts.stale++;
     if (thisWeek(d)) counts.week++;
@@ -394,7 +389,7 @@ function renderDeals() {
     .join("");
 }
 
-// 접힌 하위 거래의 상태 요약: '외 2건 · 완료 1 · 확인 필요 1'
+// 접힌 하위 거래의 상태 요약: '외 2건 · 완료 1'
 // 재고관리 출고가 연결된 거래: '출고 12/10'. 거래 권수와 권별 2권 이상 차이 나면 경고(1권 차이는 샘플분이라 정상)
 function shipQtyOk(d) {
   if (!d.shipments?.length || !qtySum(d)) return true;
@@ -407,8 +402,8 @@ function shipBadge(d) {
   return `<span class="src ship ${ok ? "" : "warn"}" title="${esc(`재고관리 출고 ${d.shipments.map((x) => `${x.ship_date} ${qtyText(x)}권 (${x.note})`).join(", ")}${ok ? "" : " · 거래 권수와 다릅니다"}`)}">출고 ${mdOf(last.ship_date)}${ok ? "" : " · 권수 확인"}</span>`;
 }
 function restSummary(rest) {
-  const done = rest.filter(isDone).length, chk = rest.filter(needsCheck).length;
-  return [done && `완료 ${done}`, chk && `확인 필요 ${chk}`].filter(Boolean).map((x) => ` · ${x}`).join("");
+  const done = rest.filter(isDone).length;
+  return done ? ` · 완료 ${done}` : "";
 }
 function dealRow(d, more = 0, open = false, rest = []) {
   const stale = staleDays(d);
@@ -418,7 +413,7 @@ function dealRow(d, more = 0, open = false, rest = []) {
   return `<tr data-id="${d.id}" class="${cls}">
       <td class="c">${more < 0 ? "" : `<button type="button" class="row-star" data-star="${d.starred_at ? 0 : 1}" aria-pressed="${Boolean(d.starred_at)}" title="${d.starred_at ? `관심 기관 해제 (${esc(d.starred_by || "")} 표시)` : "관심 기관으로 맨 위에 올리기"}" aria-label="별표">${d.starred_at ? "★" : "☆"}</button>`}</td>
       <td>${ymd(d.created_at)}</td>
-      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${TYPES[d.deal_type] ? `<span class="src type">${TYPES[d.deal_type]}</span>` : ""}${d.merged?.length ? `<span class="note-badge" title="합친 견적 이력">이력 ${d.merged.length}</span>` : ""}${d.production ? `<span class="src prod">제작 · ${d.steps.print ? "인쇄 완료" : "인쇄 전"}</span>` : ""}${shipBadge(d)}${needsCheck(d) ? `<span class="src check" title="진행 단계가 비어 있는 지난 거래입니다. 끝났으면 단계를 체크하세요">확인 필요</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${esc(orgKey(d.org_name))}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건${restSummary(rest)}`}</button>` : ""}</td>
+      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${TYPES[d.deal_type] ? `<span class="src type">${TYPES[d.deal_type]}</span>` : ""}${d.merged?.length ? `<span class="note-badge" title="합친 견적 이력">이력 ${d.merged.length}</span>` : ""}${d.production ? `<span class="src prod">제작 · ${d.steps.print ? "인쇄 완료" : "인쇄 전"}</span>` : ""}${shipBadge(d)}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${esc(orgKey(d.org_name))}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건${restSummary(rest)}`}</button>` : ""}</td>
       <td class="contact">${esc(d.contact_name)}${d.phone ? `<a href="${telHref(d.phone)}" class="tel">${esc(d.phone)}</a>` : ""}</td>
       <td class="num">${qtyText(d)}</td>
       <td class="num">${d.contract_amount != null && d.contract_amount !== d.total ? `<span class="amt-fixed" title="확정 금액 (견적 ${won(d.total)}원)">${won(d.contract_amount)}<small>확정</small></span>` : won(d.total)}</td>
