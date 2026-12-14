@@ -25,20 +25,28 @@ export const PRODUCTS = [
   { id: "v2", name: "사례와 활동으로 알아보는 안전사고예방 2권 (자연재난 보건안전편)", hours: 2, price: 3000 },
   { id: "v3", name: "사례와 활동으로 알아보는 안전사고예방 3권 (안전사고 발생 시 대처요령·건강한 노인일자리 활동편)", hours: 2, price: 3000 },
 ];
+// 흑백판: 운영 대시보드(견적·거래)에서만 쓴다. 홈페이지 견적(챗봇)은 위 컬러판만.
+// 기본 단가는 컬러와 같게 두고, 거래마다 '단가 조정'에서 바꾼다.
+export const BW_PRODUCTS = [
+  { id: "b1", name: "사례와 활동으로 알아보는 안전사고예방 1권 흑백 (생활교통안전편)", hours: 3, price: 5000 },
+  { id: "b2", name: "사례와 활동으로 알아보는 안전사고예방 2권 흑백 (자연재난 보건안전편)", hours: 2, price: 3000 },
+  { id: "b3", name: "사례와 활동으로 알아보는 안전사고예방 3권 흑백 (안전사고 발생 시 대처요령·건강한 노인일자리 활동편)", hours: 2, price: 3000 },
+];
+export const ADMIN_PRODUCTS = [...PRODUCTS, ...BW_PRODUCTS];
 
 export const RULES = {
   freeShippingMinQty: 201, // 총 권수가 이 이상이면 택배비 무료 (200권 이하는 박스당 택배비)
   shippingFee: 7000, // 박스당 택배비
-  perBox: { v1: 45, v2: 60, v3: 60 }, // 한 박스에 들어가는 권수
+  perBox: { v1: 45, v2: 60, v3: 60, b1: 45, b2: 60, b3: 60 }, // 한 박스에 들어가는 권수
   validDays: 30, // 견적 유효기간(일)
   maxQtyPerItem: 100000,
 };
 
 // 권수 {v1, v2, v3}를 받아 견적 금액을 계산한다. 금액 계산은 항상 이 함수만 쓴다.
-export function computeQuote(qty) {
+export function computeQuote(qty, products = PRODUCTS) {
   const lines = [];
   let totalQty = 0;
-  for (const p of PRODUCTS) {
+  for (const p of products) {
     const n = Number(qty?.[p.id]) || 0;
     if (!Number.isInteger(n) || n < 0 || n > RULES.maxQtyPerItem) {
       throw new Error(`invalid quantity for ${p.id}`);
@@ -73,7 +81,7 @@ export function computeQuote(qty) {
 // prices를 비우면 기본 단가, shipping을 비우면 규칙으로 계산한 택배비를 쓴다.
 // 할인은 도서 금액에만 적용하고 원 단위 이하는 버린다.
 export function computeCustomQuote({ qty, prices, discountRate, shipping, company } = {}) {
-  const base = computeQuote(qty);
+  const base = computeQuote(qty, ADMIN_PRODUCTS);
   const rule = company?.rules || {};
   for (const l of base.lines) {
     let p = prices?.[l.id];

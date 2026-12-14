@@ -2,7 +2,7 @@
 // POST {action:"login", passcode, name} / {action:"logout"} / GET -> 로그인 상태
 // POST {action:"quotePdf", ...}  견적서 PDF (권수·단가·할인율·택배비 지정)
 import { createHash } from "node:crypto";
-import { computeCustomQuote, PRODUCTS } from "./_business.js";
+import { computeCustomQuote, ADMIN_PRODUCTS } from "./_business.js";
 import { buildQuotePdf, buildSimpleQuotePdf } from "./_quotePdf.js";
 import { checkPasscode, currentUser, loginCookie, logoutCookie } from "./_auth.js";
 import { dbConfigured, q, upsertOrg } from "./_db.js";
@@ -41,7 +41,7 @@ async function renderQuote({ company, quoteNo, customer, quote }) {
 async function dealFields(body, user) {
   const company = await getCompany(body.companyId);
   const qty = {}, prices = {};
-  for (const id of ["v1", "v2", "v3"]) {
+  for (const { id } of ADMIN_PRODUCTS) {
     qty[id] = Math.max(0, Math.floor(Number(body.qty?.[id]) || 0));
     const p = body.prices?.[id];
     if (p !== undefined && p !== null && p !== "") prices[id] = Number(p);
@@ -105,7 +105,7 @@ export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   const user = currentUser(req);
   if (req.method === "GET") {
-    return res.status(200).json({ ok: true, user, configured: Boolean(process.env.ADMIN_PASSCODE), db: dbConfigured(), products: PRODUCTS, steps: STEPS });
+    return res.status(200).json({ ok: true, user, configured: Boolean(process.env.ADMIN_PASSCODE), db: dbConfigured(), products: ADMIN_PRODUCTS, steps: STEPS });
   }
   if (req.method !== "POST") return res.status(405).json({ ok: false });
   const body = req.body || {};
@@ -219,7 +219,7 @@ async function tidy() {
     const r = await q(`select d.id, d.qty, d.prices, d.discount_rate, d.shipping, d.total, d.memo, d.contact_name, d.phone, d.email, d.company_id from deals d where (d.total = 0 and d.qty <> '{}') or ((d.contact_name = '' or d.phone = '' or d.email = '') and d.memo <> '')`);
     for (const d of r.rows) {
       let total = d.total;
-      const n = ["v1", "v2", "v3"].reduce((s, k) => s + (Number(d.qty?.[k]) || 0), 0);
+      const n = ADMIN_PRODUCTS.reduce((s, { id }) => s + (Number(d.qty?.[id]) || 0), 0);
       if (!total && n) {
         const company = await getCompany(d.company_id);
         total = computeCustomQuote({ qty: d.qty, prices: d.prices, discountRate: d.discount_rate, shipping: d.shipping ?? "", company }).total;
