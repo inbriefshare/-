@@ -64,6 +64,9 @@ $("#logout").addEventListener("click", async () => {
 });
 
 // ── 견적서
+// 컬러판(v1~3)·흑백판(b1~3)
+const COLOR = () => PRODUCTS.filter((p) => p.id[0] === "v");
+const BW = () => PRODUCTS.filter((p) => p.id[0] === "b");
 const shortName = (p) => p.name.replace(/\s*\(.+\)$/, "").replace("사례와 활동으로 알아보는 ", "");
 function quoteInput() {
   const qty = {}, prices = {};
@@ -201,10 +204,10 @@ function companyCard(c) {
     <div class="panel-body grid">
       <div class="grid three">${CF.map(([k, l]) => f(k, l)).join("")}</div>
       <p class="section-title" style="margin:8px 0 0">기본 단가·규칙</p>
-      <div class="grid three">${PRODUCTS.map(
+      <div class="grid three">${COLOR().map(
         (p) => `<div class="field"><label for="c${i}-price-${p.id}">${shortName(p).replace("안전사고예방 ", "")} 단가</label><input id="c${i}-price-${p.id}" class="input num" type="number" min="0" value="${esc(r.prices?.[p.id] ?? "")}" placeholder="${p.price}"></div>`,
       ).join("")}</div>
-      <div class="grid three">${PRODUCTS.map(
+      <div class="grid three">${COLOR().map(
         (p) => `<div class="field"><label for="c${i}-pages-${p.id}">${shortName(p).replace("안전사고예방 ", "")} 페이지</label><input id="c${i}-pages-${p.id}" class="input num" type="number" min="0" value="${esc(r.pages?.[p.id] ?? "")}"></div>`,
       ).join("")}</div>
       <div class="grid three">${n("shipPerBox", "박스당 택배비", "7000")}${n("freeShipMinQty", "이 권수부터 택배 무료 (0=없음)", "201")}${n("vatRate", "부가세(%)", "0")}</div>
@@ -285,8 +288,14 @@ const amt = (d) => (d.contract_amount ?? d.total) || 0;
 const man = (n) => (n >= 10000 ? `${Math.round(n / 1000) / 10}만` : won(n));
 const TYPES = { pre: "선구매", post: "후불", split: "분할" };
 const unpaid = (d) => !d.steps.done && !d.steps.paid && (d.steps.confirm || d.steps.ship);
-const qtyText = (d) => ["v1", "v2", "v3"].map((k) => d.qty?.[k] || 0).join("·");
-const qtySum = (d) => ["v1", "v2", "v3"].reduce((s, k) => s + (d.qty?.[k] || 0), 0);
+// 권수 표시: 컬러 1·2·3권, 흑백이 있으면 뒤에 '흑백 1·2·3'
+const qtyText = (d) => {
+  const c = ["v1", "v2", "v3"].map((k) => d.qty?.[k] || 0).join("·");
+  const b = ["b1", "b2", "b3"].map((k) => d.qty?.[k] || 0);
+  return b.some(Boolean) ? `${c} <small class="bw">흑백 ${b.join("·")}</small>` : c;
+};
+const qtyPlain = (d) => qtyText(d).replace(/<[^>]+>/g, "");
+const qtySum = (d) => ["v1", "v2", "v3", "b1", "b2", "b3"].reduce((s, k) => s + (d.qty?.[k] || 0), 0);
 // 견적만 보내고 7일 넘게 확정이 안 된 거래 = 다시 연락할 곳. 두 달이 넘은 건은 지난 건으로 보고 띄우지 않는다.
 const STALE_DAYS = 7, STALE_MAX = 60;
 const staleDays = (d) => {
@@ -350,7 +359,7 @@ function filtered() {
 
 function renderDeals() {
   const counts = { open: 0, unpaid: 0, stale: 0, done: 0, all: DEALS.length, ignored: 0 };
-  const unshipped = { v1: 0, v2: 0, v3: 0 };
+  const unshipped = { v1: 0, v2: 0, v3: 0, b1: 0, b2: 0, b3: 0 };
   for (const d of DEALS) {
     if (d.ignored_at) { counts.ignored++; continue; }
     if (isDone(d)) counts.done++;
@@ -365,7 +374,9 @@ function renderDeals() {
   });
   $("#kpis").innerHTML = `
     <div class="kpi"><div class="label">진행 중</div><div class="value">${won(counts.open)}<small>건</small></div></div>
-    <div class="kpi"><div class="label">확정됐지만 아직 안 보낸 책 <span class="hint">합계 ${won(unshipped.v1 + unshipped.v2 + unshipped.v3)}권</span></div><div class="kpi-books">${["v1", "v2", "v3"].map((k, i) => `<div><span>${i + 1}권</span><div class="value">${won(unshipped[k])}<small>권</small></div></div>`).join("")}</div></div>`;
+    <div class="kpi"><div class="label">확정됐지만 아직 안 보낸 책 <span class="hint">합계 ${won(Object.values(unshipped).reduce((a, b) => a + b, 0))}권</span></div>
+      <div class="kpi-books"><b></b><span>1권</span><span>2권</span><span>3권</span>
+        ${[["컬러", "v"], ["흑백", "b"]].map(([l, p]) => `<b>${l}</b>${[1, 2, 3].map((i) => `<div class="value">${won(unshipped[p + i])}<small>권</small></div>`).join("")}`).join("")}</div></div>`;
   const rows = filtered();
   $("#deals-empty").hidden = rows.length > 0;
   // 같은 기관은 한 줄로 묶는다. 맨 위(별표·최근) 거래가 대표 줄이고, 나머지는 펼치면 아래에 보인다.
@@ -674,13 +685,13 @@ function dealForm(d) {
       <div class="field"><label for="f-phone">연락처</label><input id="f-phone" class="input" value="${v(d?.phone)}"></div>
     </div>
     <div class="field"><label for="f-email">이메일</label><input id="f-email" class="input" type="email" value="${v(d?.email)}"></div>
-    <div class="field"><label>권수</label><div class="qty-grid">${PRODUCTS.map(
+    <div class="field"><label>권수</label>${[["컬러", COLOR()], ["흑백", BW()]].map(([l, list]) => `<div class="qty-row"><span>${l}</span><div class="qty-grid">${list.map(
       (pr) => `<input id="f-qty-${pr.id}" class="input num" type="number" min="0" placeholder="${shortName(pr).replace("안전사고예방 ", "")}" value="${d?.qty?.[pr.id] || ""}" aria-label="${shortName(pr)} 권수">`,
-    ).join("")}</div></div>
+    ).join("")}</div></div>`).join("")}</div>
     <details ${d && (Object.keys(d.prices || {}).length || Number(d.discount_rate) || d.shipping !== null) ? "open" : ""}>
       <summary class="hint" style="cursor:pointer">단가·할인·택배비 조정</summary>
       <div class="grid" style="margin-top:12px">
-        <div class="qty-grid">${PRODUCTS.map((pr) => `<input id="f-price-${pr.id}" class="input num" type="number" min="0" placeholder="${pr.price}" value="${p(pr.id)}" aria-label="${shortName(pr)} 단가">`).join("")}</div>
+        ${[["컬러", COLOR()], ["흑백", BW()]].map(([l, list]) => `<div class="qty-row"><span>${l}</span><div class="qty-grid">${list.map((pr) => `<input id="f-price-${pr.id}" class="input num" type="number" min="0" placeholder="${pr.price}" value="${p(pr.id)}" aria-label="${shortName(pr)} 단가">`).join("")}</div></div>`).join("")}
         <div class="grid two">
           <div class="field"><label for="f-discount">할인율(%)</label><input id="f-discount" class="input num" type="number" min="0" max="100" step="0.1" value="${Number(d?.discount_rate) || 0}"></div>
           <div class="field"><label for="f-ship">택배비(원)</label><input id="f-ship" class="input num" type="number" min="0" placeholder="자동" value="${d?.shipping ?? ""}"></div>
@@ -764,7 +775,7 @@ function openDeal(d, focusDocs) {
     : memoField(null);
   openSheet(
     d ? `${{ chatbot: "챗봇 접수", sheet: "챗봇 접수(시트에서 가져옴)", sheet_demand: "수요 문의 시트에서 가져옴" }[d.source] || "직접 등록"} · ${fullDate(d.created_at)}${d.quote_no ? " · " + d.quote_no : ""}` : "새 기관 등록",
-    d ? `${d.org_name}  ·  ${qtyText(d)}권 · ${won(amt(d))}원${TYPES[d.deal_type] ? ` · ${TYPES[d.deal_type]}` : ""}` : "새 거래",
+    d ? `${d.org_name}  ·  ${qtyPlain(d)}권 · ${won(amt(d))}원${TYPES[d.deal_type] ? ` · ${TYPES[d.deal_type]}` : ""}` : "새 거래",
     `${top}<div class="deal-cols"><div class="deal-col">${dealForm(d)}</div><div class="deal-col">${right}</div></div>`,
     dealActions(d),
     true,
