@@ -240,7 +240,7 @@ async function tidy() {
 
 // 자동 체크 (이미 체크된 칸은 건드리지 않고, 사람이 푼 체크를 다시 채우지도 않도록 바뀐 순간에만 부른다)
 // - 입금 합계 ≥ 확정 금액(없으면 견적 금액) → 입금
-// - 나눠 발행한 계산서가 모두 발행 → 계산서·거래명세표
+// - 나눠 발행한 계산서가 모두 발행 → 계산서 (거래명세표는 실제로 보낸 경우에만 사람이 따로 체크)
 // - 발송·계산서·입금이 모두 끝나면 → 완료
 async function autoSteps(id) {
   const r = await q(
@@ -254,10 +254,7 @@ async function autoSteps(id) {
   if (!d) return;
   const s = d.steps || {}, add = {}, mark = { at: new Date().toISOString(), by: "자동" };
   if (!s.paid && d.amt > 0 && d.paid_amount >= d.amt) add.paid = mark;
-  if (!s.doc_invoice && d.inv_n > 0 && d.inv_done === d.inv_n) {
-    add.doc_invoice = mark;
-    if (!s.doc_statement) add.doc_statement = mark;
-  }
+  if (!s.doc_invoice && d.inv_n > 0 && d.inv_done === d.inv_n) add.doc_invoice = mark;
   const has = (k) => s[k] || add[k];
   if (!s.done && has("ship") && has("doc_invoice") && has("paid")) add.done = mark;
   if (Object.keys(add).length) await q(`update deals set steps = steps || $2::jsonb, updated_at = now() where id = $1`, [id, JSON.stringify(add)]);
@@ -380,8 +377,6 @@ async function dataAction(body, user, res) {
       if (body.value) {
         const mark = JSON.stringify({ at: new Date().toISOString(), by: user.name });
         await q(`update deals set steps = jsonb_set(steps, array[$2::text], $3::jsonb), updated_at = now() where id = $1`, [id, step, mark]);
-        // 거래명세표는 계산서와 같은 날 함께 보낸다: 계산서를 체크하면 명세표도 (비어 있을 때만) 체크
-        if (step === "doc_invoice") await q(`update deals set steps = jsonb_set(steps, '{doc_statement}', $2::jsonb) where id = $1 and not (steps ? 'doc_statement')`, [id, mark]);
         if (step !== "done") await autoSteps(id);
       } else {
         await q(`update deals set steps = steps - $2::text, updated_at = now() where id = $1`, [id, step]);
@@ -430,7 +425,7 @@ async function dataAction(body, user, res) {
       const r = await q(`delete from payments where id = $1 returning deal_id`, [id]);
       return res.status(200).json({ ok: true, deal: await afterMoney(r.rows[0]?.deal_id) });
     }
-    // 계산서 나눠 발행. 모두 발행되면 '계산서'(와 거래명세표)가 자동 체크된다.
+    // 계산서 나눠 발행. 모두 발행되면 '계산서'가 자동 체크된다(거래명세표는 따로 체크).
     case "addInvoice": {
       const dealId = Number(body.dealId) || 0;
       await q(`insert into invoices (deal_id, amount, plan_date, created_by) values ($1,$2,$3,$4)`, [dealId, Math.max(0, Math.floor(Number(body.amount) || 0)), ymdOnly(body.planDate), user.name]);
