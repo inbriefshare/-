@@ -669,7 +669,7 @@ function dealForm(d) {
   const v = (x) => esc(x ?? "");
   const p = (id) => (d?.prices?.[id] ?? "");
   return `
-  <form id="deal-form" class="grid">
+  <form id="deal-form" class="grid" novalidate>
     <div class="todo-box grid">
       <div class="grid two">
         <div class="field"><label for="f-todo-due">기한</label><input id="f-todo-due" class="input" type="date" value="${v(d?.todo_due)}"></div>
@@ -683,7 +683,7 @@ function dealForm(d) {
       <div class="field"><label for="f-contact">담당자</label><input id="f-contact" class="input" value="${v(d?.contact_name)}"></div>
       <div class="field"><label for="f-phone">연락처</label><input id="f-phone" class="input" value="${v(d?.phone)}"></div>
     </div>
-    <div class="field"><label for="f-email">이메일</label><input id="f-email" class="input" type="email" value="${v(d?.email)}"></div>
+    <div class="field"><label for="f-email">이메일 <span class="hint">주소 여러 개·메모를 함께 적어도 됩니다</span></label><input id="f-email" class="input" inputmode="email" autocomplete="off" value="${v(d?.email)}"></div>
     <div class="field"><label>권수</label>${[["컬러", COLOR()], ["흑백", BW()]].map(([l, list]) => `<div class="qty-row"><span>${l}</span><div class="qty-grid">${list.map(
       (pr) => `<input id="f-qty-${pr.id}" class="input num" type="number" min="0" placeholder="${shortName(pr).replace("안전사고예방 ", "")}" value="${d?.qty?.[pr.id] || ""}" aria-label="${shortName(pr)} 권수">`,
     ).join("")}</div></div>`).join("")}</div>
@@ -716,8 +716,8 @@ function memoField(d) {
   return `<div class="field memo-field"><label for="f-memo">메모 <span class="hint">할 일·통화 내용·특이사항 모두 여기에</span></label><textarea id="f-memo" class="textarea" form="deal-form" placeholder="예: 12/15까지 고유번호증 받기 · 계산서는 1월에 발행 요청">${esc(val)}</textarea></div>`;
 }
 function dealActions(d) {
-  return `<div id="f-err" class="alert alert-err" hidden></div>
-    <div class="row-actions"><button class="btn btn-primary" form="deal-form">${d ? "저장" : "등록"}</button>
+  return `<div id="f-err" class="alert alert-err" role="alert" hidden></div>
+    <div class="row-actions"><button class="btn btn-primary" id="f-save" form="deal-form">${d ? "저장" : "등록"}</button><span id="f-saved" class="saved-note" role="status" aria-live="polite"></span>
       ${d ? `<button type="button" class="btn" id="f-pdf">견적서 PDF</button><button type="button" class="btn" id="f-label">택배 라벨 인쇄</button><button type="button" class="btn btn-danger" id="f-del" style="margin-left:auto">삭제</button>` : ""}</div>`;
 }
 function formValues() {
@@ -831,15 +831,59 @@ function openDeal(d, focusDocs) {
   const grow = () => { memo.style.height = "auto"; memo.style.height = `${Math.max(200, memo.scrollHeight + 2)}px`; };
   memo.addEventListener("input", grow);
   grow();
-  $("#deal-form").addEventListener("submit", async (e) => {
+  const form = $("#deal-form");
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const err = $("#f-err"), btn = $("#f-save");
+    showErr(err, "");
+    $("#f-saved").textContent = "";
+    // 브라우저 자체 형식 검사는 끄고(novalidate) 여기서 검사한다: 문제 있는 칸을 빨갛게 표시하고 이름을 알려 준다
+    const bad = badFields(form);
+    if (bad.length) {
+      showErr(err, `저장하지 못했습니다. 빨갛게 표시한 칸을 고쳐 주세요: ${bad.map((b) => b.text).join(", ")}`);
+      bad[0].el.focus();
+      return;
+    }
     const body = d ? { action: "updateDeal", id: d.id, org: true, ...formValues() } : { action: "createDeal", org: $("#f-org").value, ...formValues() };
-    const r = await api(body);
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) return showErr($("#f-err"), j.message || "저장하지 못했습니다.");
+    btn.disabled = true;
+    btn.textContent = "저장 중…";
+    let r, j = {};
+    try {
+      r = await api(body);
+      j = await r.json().catch(() => ({}));
+    } catch {
+      r = null;
+    }
+    if (!r || !r.ok || !j.deal) {
+      btn.disabled = false;
+      btn.textContent = d ? "저장" : "등록";
+      return showErr(err, `저장하지 못했습니다. ${r ? j.message || `서버 오류(${r.status})` : "인터넷 연결을 확인해 주세요"}. 적은 내용은 그대로 있으니 다시 눌러 주세요.`);
+    }
     replaceDeal(j.deal);
     openDeal(j.deal);
+    const t = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
+    $("#f-saved").textContent = `✓ ${d ? "저장됨" : "등록됨"} ${t}`;
+    toast(d ? "저장됐습니다" : "등록됐습니다");
   });
+}
+// 고친 칸은 빨간 표시를 바로 지운다
+document.addEventListener("input", (e) => e.target.classList?.contains("invalid") && e.target.classList.remove("invalid"));
+// 저장 전에 칸마다 확인: 빈 필수 칸, 숫자 칸에 글자·소수, 범위를 벗어난 값. 문제 칸에 빨간 테두리를 붙이고 이름을 돌려준다.
+function badFields(form) {
+  const els = [...form.elements, ...document.querySelectorAll(`[form="${form.id}"]`)].filter((el) => el.matches?.("input, select, textarea"));
+  const out = [];
+  for (const el of new Set(els)) {
+    el.classList.remove("invalid");
+    const v = el.validity;
+    if (!v || v.valid) continue;
+    const why = v.valueMissing ? "비어 있음" : v.badInput ? "숫자만 입력" : v.rangeUnderflow ? `${el.min} 이상` : v.rangeOverflow ? `${el.max} 이하` : v.stepMismatch ? (el.step && el.step !== "any" ? `${el.step} 단위` : "정수만") : "형식 확인";
+    const label = el.getAttribute("aria-label") || form.querySelector(`label[for="${el.id}"]`)?.firstChild?.textContent?.trim() || el.id;
+    el.classList.add("invalid");
+    const det = el.closest("details");
+    if (det) det.open = true;
+    out.push({ el, text: `${label}(${why})` });
+  }
+  return out;
 }
 // ── 입금 내역(분할 입금)·계산서 나눠 발행. 바꿀 때마다 이 부분만 다시 그린다 (아래 입력란에 적던 내용은 그대로)
 function moneyHtml(d) {

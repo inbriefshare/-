@@ -52,7 +52,7 @@ async function dealFields(body, user) {
     company_id: company.id || null,
     contact_name: clean(body.contactName, 30),
     phone: clean(body.phone, 30),
-    email: clean(body.email, 100),
+    email: clean(body.email, 300),
     qty,
     prices,
     color: body.color === "bw" ? "bw" : "color",
@@ -341,7 +341,7 @@ async function dataAction(body, user, res) {
       const orgName = clean(body.org, 60);
       if (!orgName) return res.status(400).json({ ok: false, message: "기관명을 적어 주세요." });
       const f = await dealFields(body, user);
-      const org = await upsertOrg(orgName, { address: clean(body.address, 120), invoice_email: clean(body.invoiceEmail, 100) });
+      const org = await upsertOrg(orgName, { address: clean(body.address, 120), invoice_email: clean(body.invoiceEmail, 300) });
       const r = await q(
         `insert into deals (org_id, source, contact_name, phone, email, qty, prices, color, discount_rate, shipping, total, due_date, memo, created_by, company_id, todo, todo_due, invoice_date, production, contract_amount, deal_type)
          values ($1,'manual',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) returning id`,
@@ -357,7 +357,7 @@ async function dataAction(body, user, res) {
         await q(`update orgs set address = $2, invoice_email = $3, updated_at = now() where id = (select org_id from deals where id = $1)`, [
           id,
           clean(body.address, 120),
-          clean(body.invoiceEmail, 100),
+          clean(body.invoiceEmail, 300),
         ]);
       }
       // 입금 금액은 '입금 내역'에서만 바뀐다 (여기서는 건드리지 않음)
@@ -543,7 +543,7 @@ async function importSheet(body, user) {
       await q(
         `insert into deals (org_id, quote_no, source, contact_name, phone, email, qty, shipping, total, memo, steps, created_by, created_at, updated_at)
          values ($1,$2,'sheet',$3,$4,$5,$6,$7,$8,$9,$10,$11,coalesce($12::timestamptz, now()),now())`,
-        [o.id, no, clean(g("name"), 40), clean(g("phone"), 40), clean(g("email"), 100),
+        [o.id, no, clean(g("name"), 40), clean(g("phone"), 40), clean(g("email"), 300),
          JSON.stringify({ v1: num(g("v1")), v2: num(g("v2")), v3: num(g("v3")) }), ship, num(g("total")),
          String(g("memo")).slice(0, 2000), JSON.stringify(steps), by, at],
       );
@@ -598,7 +598,7 @@ async function importSheet(body, user) {
       `insert into deals (org_id, quote_no, source, contact_name, phone, email, qty, total, memo, steps, created_by, created_at, updated_at)
        values ($1,$2,'sheet_demand',$3,$4,$5,$6,$7,$8,$9,$10,$11,now())`,
       [o.id, key, clean(r[iOrg + 1], 40), clean([r[iOrg + 2], /@/.test(r[iOrg + 3] || "") ? "" : r[iOrg + 3]].filter(Boolean).join(" / "), 60),
-       clean(/@/.test(r[iOrg + 3] || "") ? r[iOrg + 3] : "", 100),
+       clean(/@/.test(r[iOrg + 3] || "") ? r[iOrg + 3] : "", 300),
        JSON.stringify(qty), total, text.replace("[수요 문의 시트] ", "").slice(0, 1000), JSON.stringify(steps), by, at],
     );
     dealsAdded++;
