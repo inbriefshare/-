@@ -564,7 +564,7 @@ function applyFrom(id, src, body, revert) {
   const cur = DEALS.find((x) => x.id === id);
   if (!cur) return;
   const next = { ...cur, ...pickServer(src, body), steps: { ...cur.steps } };
-  const keys = !body.step ? [] : body.value ? [body.step, "doc_statement", "paid", "doc_invoice", "done"] : [body.step];
+  const keys = !body.step ? [] : body.value ? [body.step, "paid", "doc_invoice", "done"] : [body.step];
   for (const k of keys) {
     if (!revert && k !== body.step && cur.steps[k] && !src.steps[k]) continue; // 자동 칸은 서버가 새로 채운 것만 받아 온다
     if (src.steps[k]) next.steps[k] = src.steps[k];
@@ -581,7 +581,6 @@ function check(id, step, value) {
     (d) => {
       if (value) {
         d.steps[step] = mark();
-        if (step === "doc_invoice" && !d.steps.doc_statement) d.steps.doc_statement = d.steps[step];
         // 발송·계산서·입금이 다 끝나면 '완료'도 자동으로
         if (step !== "done" && !d.steps.done && d.steps.ship && d.steps.doc_invoice && d.steps.paid) d.steps.done = { at: new Date().toISOString(), by: "자동" };
       } else delete d.steps[step];
