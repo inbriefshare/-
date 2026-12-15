@@ -246,3 +246,5 @@ button,input,select,textarea{font:inherit;color:inherit}
 .money-add .input{min-width:0}
 .money-add input[type=date]{flex:0 0 140px}
 .money-add .btn{flex:none}
+.input.invalid,.select.invalid,.textarea.invalid{border-color:var(--out);box-shadow:0 0 0 3px var(--out-soft)}
+.saved-note{align-self:center;color:var(--in);font-weight:700;font-size:.875rem}
