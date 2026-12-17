@@ -2,9 +2,10 @@ import Anthropic from "@anthropic-ai/sdk";
 import { waitUntil } from "@vercel/functions";
 import { SYSTEM_PROMPT } from "./_prompt.js"; // 챗봇 지침은 이 파일에서 고친다
 import { logToSheet, SESSION_RE } from "./_sheet.js";
+import { logChat } from "./_db.js";
 
 // 상상력놀이터 노인일자리 안전교육 워크북 페이지용 상담 챗봇.
-// 브라우저(chatbot.js)가 대화 기록을 보내면 Claude 답변 한 개를 돌려주고, 그 한 턴을 구글 시트에 기록한다.
+// 브라우저(chatbot.js)가 대화 기록을 보내면 Claude 답변 한 개를 돌려주고, 그 한 턴을 구글 시트와 운영 DB에 기록한다.
 
 const MODEL = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
 const MAX_TURNS = 30; // 대화 기록 최대 메시지 수
@@ -111,7 +112,9 @@ export default async function handler(req, res) {
 ${state.join("\n")}`;
   // 미리보기 배포에서 qa- 로 시작하는 시험 대화는 시트에 남기지 않는다 (예상 질문 점검용)
   const skipLog = process.env.VERCEL_ENV !== "production" && sessionId.startsWith("qa-");
-  const record = (bot, form) => !skipLog && waitUntil(logToSheet({ type: "chat", sessionId, user: userText, bot, form }));
+  // 시트(백업)와 운영 DB(관리자 화면 '채팅 기록') 두 곳에 남긴다
+  const record = (bot, form) =>
+    !skipLog && waitUntil(Promise.all([logToSheet({ type: "chat", sessionId, user: userText, bot, form }), logChat({ sessionId, user: userText, bot, form })]));
 
   try {
     const response = await client.messages.create({
