@@ -138,6 +138,27 @@ create table if not exists invoices (
   created_at timestamptz not null default now()
 );
 create index if not exists invoices_deal on invoices(deal_id);
+-- 챗봇 대화 기록 (구글 시트 '대화목록'·'대화내용'과 같은 내용. 시트는 백업으로 계속 쓴다)
+create table if not exists chat_sessions (
+  id text primary key,
+  org text not null default '',
+  contact_name text not null default '',
+  phone text not null default '',
+  email text not null default '',
+  quote_no text not null default '',
+  created_at timestamptz not null default now()
+);
+create table if not exists chat_messages (
+  id serial primary key,
+  session_id text not null references chat_sessions(id) on delete cascade,
+  at timestamptz not null default now(),
+  user_text text not null default '',
+  bot_text text not null default '',
+  sys_text text not null default '',
+  source text not null default 'live'
+);
+create index if not exists chat_messages_session on chat_messages(session_id, at);
+create unique index if not exists chat_messages_sheet_uniq on chat_messages(session_id, at, md5(user_text || '|' || bot_text || '|' || sys_text)) where source = 'sheet';
 -- 예전 '입금된 금액' 칸 값은 입금 내역 한 줄로 옮긴다 (값은 그대로 두고, 내역이 하나도 없을 때만)
 insert into payments (deal_id, amount, memo, created_by)
   select id, paid_amount, '예전 입금 금액 칸', '' from deals d where paid_amount > 0 and not exists (select 1 from payments p where p.deal_id = d.id);
@@ -176,4 +197,28 @@ export async function upsertOrg(name, extra = {}) {
     [n, extra.address || "", extra.invoice_email || ""],
   );
   return r.rows[0];
+}
+
+// 챗봇 대화 한 턴(또는 견적 접수 같은 안내 줄)을 남긴다. 실패해도 챗봇 답에는 영향 없음.
+export async function logChat({ sessionId, user = "", bot = "", sys = "", form, quoteNo = "" }) {
+  if (!dbConfigured() || !sessionId || sessionId === "unknown") return false;
+  const f = form || {};
+  const s = (v, n) => String(v ?? "").trim().slice(0, n);
+  try {
+    await q(
+      `insert into chat_sessions (id, org, contact_name, phone, email, quote_no) values ($1, $2, $3, $4, $5, $6)
+       on conflict (id) do update set
+         org = case when excluded.org <> '' then excluded.org else chat_sessions.org end,
+         contact_name = case when excluded.contact_name <> '' then excluded.contact_name else chat_sessions.contact_name end,
+         phone = case when excluded.phone <> '' then excluded.phone else chat_sessions.phone end,
+         email = case when excluded.email <> '' then excluded.email else chat_sessions.email end,
+         quote_no = case when excluded.quote_no <> '' then excluded.quote_no else chat_sessions.quote_no end`,
+      [sessionId, s(f.org, 100), s(f.name, 40), s(f.phone, 40), s(f.email, 300), s(quoteNo, 40)],
+    );
+    await q(`insert into chat_messages (session_id, user_text, bot_text, sys_text) values ($1, $2, $3, $4)`, [sessionId, s(user, 4000), s(bot, 8000), s(sys, 2000)]);
+    return true;
+  } catch (e) {
+    console.error("chat db log failed", e.message);
+    return false;
+  }
 }

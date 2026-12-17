@@ -2,7 +2,7 @@ import nodemailer from "nodemailer";
 import { computeQuote, SUPPLIER, RULES } from "./_business.js";
 import { buildQuotePdf, won, seoulDate } from "./_quotePdf.js";
 import { logToSheet, SESSION_RE } from "./_sheet.js";
-import { dbConfigured, q, upsertOrg } from "./_db.js";
+import { dbConfigured, q, upsertOrg, logChat } from "./_db.js";
 
 // 견적 요청 처리
 // POST {action:"preview", qty:{v1,v2,v3}}            -> 금액 계산만
@@ -143,6 +143,14 @@ export default async function handler(req, res) {
     qty: readQty(body.qty),
     quote: { ...summary(quote), boxes: quote.boxes, suggestedShipping: quote.shipping },
     mailed,
+  });
+  // 관리자 화면 '채팅 기록'에도 접수 줄을 남긴다 (시트 대화내용의 접수 줄과 같은 글)
+  const memo = String(customer.memo || "").slice(0, 500);
+  await logChat({
+    sessionId,
+    quoteNo,
+    form: customer,
+    sys: `견적 요청 접수 ${quoteNo} · 총 ${quote.totalQty}권 · 도서 금액 ${Number(quote.itemsTotal).toLocaleString("ko-KR")}원 · 배송비 입력 후 최종 견적서 발송 예정${customer.name ? ` · 담당 ${customer.name} ${customer.phone || ""}` : ""}${memo ? `\n문의사항: ${memo}` : ""}`,
   });
   // 관리자 화면 거래 목록에도 한 줄 추가 (DB가 연결된 경우만)
   let saved = false;

@@ -177,7 +177,7 @@ export default async function handler(req, res) {
     return sendPdf(res, pdf, fileSafe(`견적서_${company.name || "인브리프"}_${customer.org}_${quoteNo}.pdf`));
   }
 
-  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore", "star", "ball", "quoteLog", "quoteLogPdf", "addPayment", "deletePayment", "addInvoice", "issueInvoice", "deleteInvoice", "merge", "unmerge"].includes(body.action)) {
+  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore", "star", "ball", "quoteLog", "quoteLogPdf", "addPayment", "deletePayment", "addInvoice", "issueInvoice", "deleteInvoice", "merge", "unmerge", "chats", "chat", "importChats"].includes(body.action)) {
     if (!dbConfigured()) return res.status(503).json({ ok: false, message: "DB가 아직 연결되지 않았습니다." });
     try {
       return await dataAction(body, user, res);
@@ -332,6 +332,40 @@ async function dataAction(body, user, res) {
     case "deleteFile": {
       await q(`delete from deal_files where id = $1`, [id]);
       return res.status(200).json({ ok: true });
+    }
+    case "chats": {
+      // 대화 목록: 최근 대화 순. q가 있으면 기관·담당자·연락처·이메일·대화 글에서 찾는다
+      const term = clean(body.q, 60);
+      const like = `%${term.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+      const r = await q(
+        `select s.id, s.org, s.contact_name, s.phone, s.email, s.quote_no, m.started_at, m.last_at, m.msgs, m.first_q,
+           (select d.id from deals d where s.quote_no <> '' and d.quote_no = s.quote_no limit 1) as deal_id
+         from chat_sessions s
+         join lateral (select min(at) as started_at, max(at) as last_at,
+             sum((user_text <> '')::int + (bot_text <> '')::int + (sys_text <> '')::int)::int as msgs,
+             (select f.user_text from chat_messages f where f.session_id = s.id and f.user_text <> '' order by f.at, f.id limit 1) as first_q
+           from chat_messages where session_id = s.id) m on true
+         where m.last_at is not null and ($1 = '' or s.org ilike $2 or s.contact_name ilike $2 or s.phone ilike $2 or s.email ilike $2 or s.quote_no ilike $2
+           or exists (select 1 from chat_messages x where x.session_id = s.id and (x.user_text ilike $2 or x.bot_text ilike $2 or x.sys_text ilike $2)))
+         order by m.last_at desc limit 1500`,
+        [term, like],
+      );
+      return res.status(200).json({ ok: true, chats: r.rows });
+    }
+    case "chat": {
+      // 대화 하나: id(대화번호) 또는 quoteNo(접수번호)로 찾는다
+      const s = await q(
+        `select s.*, (select d.id from deals d where s.quote_no <> '' and d.quote_no = s.quote_no limit 1) as deal_id
+         from chat_sessions s where s.id = $1 or ($2 <> '' and s.quote_no = $2) order by (s.id = $1) desc limit 1`,
+        [clean(body.id, 64), clean(body.quoteNo, 40)],
+      );
+      if (!s.rows[0]) return res.status(404).json({ ok: false, message: "대화 기록을 찾지 못했습니다." });
+      const m = await q(`select id, at, user_text, bot_text, sys_text from chat_messages where session_id = $1 order by at, id`, [s.rows[0].id]);
+      return res.status(200).json({ ok: true, chat: s.rows[0], messages: m.rows });
+    }
+    case "importChats": {
+      const out = await importChats(body);
+      return res.status(200).json({ ok: true, ...out });
     }
     case "importSheet": {
       const result = await importSheet(body, user);
@@ -513,6 +547,63 @@ function kstTime(v) {
   if (!m) return null;
   const p2 = (x) => String(x).padStart(2, "0");
   return `${m[1]}-${p2(m[2])}-${p2(m[3])}T${p2(m[4])}:${m[5]}:${m[6] || "00"}+09:00`;
+}
+// 구글 시트 '대화목록'·'대화내용' 탭을 붙여 넣으면 채팅 기록으로 가져온다. 여러 번 해도 같은 줄은 한 번만 들어간다.
+async function importChats(body) {
+  const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, 20000).map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "").trim()) : []));
+  const hi = rows.findIndex((r) => r[0] === "대화번호");
+  if (hi < 0) return { kind: "unknown" };
+  const head = rows[hi];
+  const col = (name) => head.findIndex((h) => h.replace(/\s+/g, "").startsWith(name));
+  const sidOk = (v) => /^[a-zA-Z0-9-]{8,64}$/.test(v);
+  const data = rows.slice(hi + 1).filter((r) => sidOk(r[0] || ""));
+
+  if (head.some((h) => h.startsWith("첫 질문") || h.startsWith("메시지 수"))) {
+    // 대화목록: 기관·담당자·연락처·이메일만 채운다 (대화 글은 대화내용 탭에서)
+    const c = { org: col("소속"), name: col("담당자"), phone: col("연락처"), email: col("이메일") };
+    const g = (r, k) => (c[k] >= 0 ? r[c[k]] || "" : "");
+    const list = data.map((r) => ({ id: r[0], org: clean(g(r, "org"), 100), name: clean(g(r, "name"), 40), phone: clean(g(r, "phone").replace(/^'/, ""), 40), email: clean(g(r, "email"), 300) }));
+    const r = await q(
+      `insert into chat_sessions (id, org, contact_name, phone, email)
+       select id, org, name, phone, email from jsonb_to_recordset($1::jsonb) as x(id text, org text, name text, phone text, email text)
+       on conflict (id) do update set
+         org = case when chat_sessions.org = '' then excluded.org else chat_sessions.org end,
+         contact_name = case when chat_sessions.contact_name = '' then excluded.contact_name else chat_sessions.contact_name end,
+         phone = case when chat_sessions.phone = '' then excluded.phone else chat_sessions.phone end,
+         email = case when chat_sessions.email = '' then excluded.email else chat_sessions.email end`,
+      [JSON.stringify(list)],
+    );
+    return { kind: "list", added: r.rowCount };
+  }
+
+  // 대화내용: 한 줄 = 한 번 주고받은 말. '■ 기관' 줄은 대화 머리라 건너뛰고, 견적 접수 줄은 안내 줄로 넣는다
+  const c = { at: col("시각"), user: col("기관"), bot: col("챗봇") };
+  const msgs = [];
+  for (const r of data) {
+    const at = kstTime(r[c.at]);
+    const u = c.user >= 0 ? r[c.user] || "" : "";
+    const b = c.bot >= 0 ? r[c.bot] || "" : "";
+    if (!at || u.startsWith("■") || (!u && !b)) continue;
+    const sys = !b && /^견적 요청 접수/.test(u);
+    msgs.push({ sid: r[0], at, u: sys ? "" : u.slice(0, 4000), b: b.slice(0, 8000), s: sys ? u.slice(0, 2000) : "", qn: sys ? (/(Q-[\w-]+)/.exec(u) || [])[1] || "" : "" });
+  }
+  const json = JSON.stringify(msgs);
+  await q(
+    `insert into chat_sessions (id, quote_no)
+     select sid, max(qn) from jsonb_to_recordset($1::jsonb) as x(sid text, qn text) group by sid
+     on conflict (id) do update set quote_no = case when chat_sessions.quote_no = '' then excluded.quote_no else chat_sessions.quote_no end`,
+    [json],
+  );
+  // 시트 기록 뒤로 이미 DB에 바로 남은 같은 말(앞뒤 2분 안)은 건너뛴다
+  const r = await q(
+    `insert into chat_messages (session_id, at, user_text, bot_text, sys_text, source)
+     select x.sid, x.at, x.u, x.b, x.s, 'sheet' from jsonb_to_recordset($1::jsonb) as x(sid text, at timestamptz, u text, b text, s text)
+     where not exists (select 1 from chat_messages m where m.session_id = x.sid and m.source = 'live'
+       and m.user_text = x.u and m.sys_text = x.s and abs(extract(epoch from m.at - x.at)) < 120)
+     on conflict (session_id, at, md5(user_text || '|' || bot_text || '|' || sys_text)) where source = 'sheet' do nothing`,
+    [json],
+  );
+  return { kind: "log", added: r.rowCount, skipped: msgs.length - r.rowCount, sessions: new Set(msgs.map((m) => m.sid)).size };
 }
 async function importSheet(body, user) {
   const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, 3000).map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "").trim()) : []));

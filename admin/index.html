@@ -41,6 +41,7 @@
     <nav class="nav">
       <button data-view="deals" aria-current="page">거래 목록</button>
       <button data-view="quote">견적서 만들기</button>
+      <button data-view="chats">채팅 기록</button>
     </nav>
     <nav class="nav nav-links" aria-label="바로가기">
       <small class="nav-label">바로가기</small>
@@ -126,6 +127,24 @@
         </div>
         <div class="empty" id="qlog-empty" hidden>아직 만든 견적서가 없습니다.</div>
         <div id="qlog-err" class="alert alert-err" hidden style="margin:12px"></div>
+      </section>
+    </div>
+
+    <div class="page page-chats" data-page="chats" hidden>
+      <section class="panel chat-split">
+        <div class="chat-list-col">
+          <div class="toolbar">
+            <div class="seg" id="chat-tabs">
+              <button type="button" data-ctab="all" aria-pressed="true">전체 <span class="count"></span></button>
+              <button type="button" data-ctab="quote" aria-pressed="false">견적 요청 <span class="count"></span></button>
+            </div>
+            <input id="chat-search" class="input search" type="search" placeholder="기관·이메일·대화 내용 검색">
+          </div>
+          <ul class="chat-list" id="chat-list"></ul>
+          <div class="empty" id="chat-empty" hidden>대화 기록이 없습니다.</div>
+          <p class="hint chat-import"><button type="button" class="link" id="import-chats">구글 시트 대화 기록 가져오기</button></p>
+        </div>
+        <div class="chat-view" id="chat-view"><div class="empty">왼쪽에서 대화를 고르면 주고받은 내용이 여기 보입니다.</div></div>
       </section>
     </div>
 

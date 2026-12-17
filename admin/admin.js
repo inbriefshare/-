@@ -47,6 +47,7 @@ function go(view) {
   document.querySelectorAll("[data-page]").forEach((p) => (p.hidden = p.dataset.page !== view));
   $("#title").textContent = document.querySelector(`.nav [data-view="${view}"]`).textContent;
   if (view === "quote") loadQuoteLog();
+  if (view === "chats") loadChats();
 }
 document.querySelectorAll(".nav button").forEach((b) => b.addEventListener("click", () => go(b.dataset.view)));
 
@@ -770,7 +771,7 @@ function openDeal(d, focusDocs) {
       ${historyHtml(d)}
       <div class="file-drop" id="file-drop"><p class="section-title">파일 <span class="hint">통장사본·계약서·받은 서류 등, 한 파일 3MB까지</span></p><ul class="files" id="files"><li class="hint">불러오는 중…</li></ul>
         <div class="file-drop-row"><label class="btn">파일 올리기<input type="file" id="file-input" multiple hidden></label><span class="hint">또는 여기로 파일을 끌어다 놓으세요</span><span class="hint" id="file-status"></span></div><div id="file-err" class="alert alert-err" hidden style="margin-top:8px"></div></div>
-      <div><p class="section-title">기관 <button type="button" class="link" id="open-org">메모·지난 거래 보기${d.note_count ? ` (${d.note_count})` : ""}</button></p></div>`
+      <div><p class="section-title">기관 <button type="button" class="link" id="open-org">메모·지난 거래 보기${d.note_count ? ` (${d.note_count})` : ""}</button>${d.quote_no && /^(chatbot|sheet)$/.test(d.source) ? `<button type="button" class="link" id="open-chat" style="margin-left:12px">챗봇 대화 보기</button>` : ""}</p></div>`
     : memoField(null);
   openSheet(
     d ? `${{ chatbot: "챗봇 접수", sheet: "챗봇 접수(시트에서 가져옴)", sheet_demand: "수요 문의 시트에서 가져옴" }[d.source] || "직접 등록"} · ${fullDate(d.created_at)}${d.quote_no ? " · " + d.quote_no : ""}` : "새 기관 등록",
@@ -799,6 +800,7 @@ function openDeal(d, focusDocs) {
       if (nd) Object.assign(d, cur);
     });
     $("#open-org").addEventListener("click", () => openOrg(d.org_id));
+    $("#open-chat")?.addEventListener("click", () => showChatFor(d.quote_no));
     wireFiles(d);
     wireMoney(d);
     wireHistory(d);
@@ -1098,6 +1100,7 @@ const noteHtml = (n) => `<div class="note"><div class="meta"><span>${esc(n.autho
   if (j.db) {
     loadDeals();
     loadCompanies();
+    if (location.hash === "#chats") go("chats"); // 주소 끝에 #chats 를 붙이면 채팅 기록 화면으로 바로 연다
   }
   else {
     $("#db-missing").hidden = false;
@@ -1239,3 +1242,121 @@ async function wireFiles(d) {
     if (e.dataTransfer?.files?.length) upload([...e.dataTransfer.files]);
   });
 }
+
+// ───────────────── 채팅 기록 (홈페이지 챗봇 대화) ─────────────────
+// 구글 시트 '대화목록'·'대화내용' 탭과 같은 내용. 왼쪽에서 대화를 고르면 오른쪽에 주고받은 말이 보인다.
+let CHATS = [];
+let CHAT_TAB = "all";
+let CHAT_ID = "";
+const chatTime = (iso) =>
+  new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+const chatDay = (iso) =>
+  new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "long", day: "numeric", weekday: "short" }).format(new Date(iso));
+async function loadChats() {
+  const r = await api({ action: "chats", q: $("#chat-search").value.trim() });
+  if (r.status === 401) return location.reload();
+  const j = await r.json().catch(() => ({}));
+  CHATS = j.chats || [];
+  renderChats();
+  if (!CHAT_ID && CHATS[0]) openChat(CHATS[0].id);
+}
+function renderChats() {
+  const quoted = CHATS.filter((c) => c.quote_no);
+  $("#chat-tabs [data-ctab=all] .count").textContent = CHATS.length;
+  $("#chat-tabs [data-ctab=quote] .count").textContent = quoted.length;
+  const list = CHAT_TAB === "quote" ? quoted : CHATS;
+  $("#chat-empty").hidden = list.length > 0;
+  $("#chat-list").innerHTML = list
+    .map(
+      (c) => `<li data-chat="${esc(c.id)}" aria-selected="${c.id === CHAT_ID}">
+        <div class="top"><span class="org ${c.org ? "" : "none"}">${esc(c.org || "소속 미입력")}${c.contact_name ? ` <small class="hint">${esc(c.contact_name)}</small>` : ""}</span><time>${ymd(c.last_at)} ${chatTime(c.last_at)}</time></div>
+        <div class="q">${esc(c.first_q || "")}</div>
+        <div class="meta">${c.quote_no ? `<span class="chip quote">견적 요청</span>` : ""}<span>메시지 ${c.msgs}</span>${c.email ? `<span>· ${esc(c.email)}</span>` : ""}</div>
+      </li>`,
+    )
+    .join("");
+}
+async function openChat(id, quoteNo) {
+  const r = await api({ action: "chat", id: id || "", quoteNo: quoteNo || "" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    $("#chat-view").innerHTML = `<div class="empty">${esc(j.message || "대화를 불러오지 못했습니다.")}</div>`;
+    return;
+  }
+  const c = j.chat;
+  CHAT_ID = c.id;
+  document.querySelectorAll("#chat-list li").forEach((li) => li.setAttribute("aria-selected", li.dataset.chat === CHAT_ID));
+  const facts = [["담당자", c.contact_name], ["연락처", c.phone], ["이메일", c.email], ["접수번호", c.quote_no]].filter(([, v]) => v);
+  let day = "";
+  const body = j.messages
+    .map((m) => {
+      const d = chatDay(m.at);
+      const sep = d !== day ? `<div class="chat-day">${(day = d)}</div>` : "";
+      const t = `<small>${chatTime(m.at)}</small>`;
+      if (m.sys_text) return `${sep}<div class="bubble sys">${esc(m.sys_text)}${t}</div>`;
+      return `${sep}${m.user_text ? `<div class="who user">방문자</div><div class="bubble user">${esc(m.user_text)}${t}</div>` : ""}${m.bot_text ? `<div class="who bot">챗봇</div><div class="bubble bot">${esc(m.bot_text)}${t}</div>` : ""}`;
+    })
+    .join("");
+  $("#chat-view").innerHTML = `<div class="chat-head"><div><h2>${esc(c.org || "소속 미입력")}</h2><dl>${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></div>
+      ${c.deal_id ? `<button type="button" class="btn btn-sm" id="chat-deal">거래 열기</button>` : ""}</div>
+    <div class="chat-body">${body || `<div class="empty">주고받은 말이 없습니다.</div>`}</div>`;
+  const b = $("#chat-view .chat-body");
+  b.scrollTop = b.scrollHeight;
+  $("#chat-deal")?.addEventListener("click", () => {
+    const d = DEALS.find((x) => x.id === c.deal_id);
+    if (!d) return toast("거래 목록에서 찾지 못했습니다 (합쳐졌거나 지워진 거래일 수 있습니다).");
+    openDeal(d);
+  });
+}
+$("#chat-list").addEventListener("click", (e) => {
+  const li = e.target.closest("[data-chat]");
+  if (li) openChat(li.dataset.chat);
+});
+$("#chat-tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-ctab]");
+  if (!b) return;
+  CHAT_TAB = b.dataset.ctab;
+  document.querySelectorAll("#chat-tabs [data-ctab]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  renderChats();
+});
+let chatSearchTimer;
+$("#chat-search").addEventListener("input", () => {
+  clearTimeout(chatSearchTimer);
+  chatSearchTimer = setTimeout(loadChats, 300);
+});
+// 거래 창에서 '챗봇 대화 보기'를 누르면 이 화면으로 넘어와 그 대화를 연다
+async function showChatFor(quoteNo) {
+  closeSheet();
+  CHAT_ID = "__pending";
+  go("chats");
+  await openChat("", quoteNo);
+}
+$("#import-chats").addEventListener("click", () => {
+  openSheet("처음 한 번만", "구글 시트 대화 기록 가져오기", `<form id="chat-import-form" class="grid">
+    <p class="hint" style="margin:0">구글 시트 <b>노인 워크북 문의</b>에서 <b>대화목록</b> 탭과 <b>대화내용</b> 탭을 하나씩, 머리글 줄까지 통째로 선택(Ctrl+A)해 복사한 뒤 아래에 붙여 넣고 가져오기를 눌러 주세요.</p>
+    <ul class="hint" style="margin:0;padding-left:18px"><li>여러 번 가져와도 같은 줄은 한 번만 들어갑니다.</li><li>지금부터 새로 오는 대화는 자동으로 여기에 쌓입니다. 시트에도 계속 기록됩니다.</li></ul>
+    <textarea id="chat-import-text" class="input" rows="10" style="height:200px;font-size:12px" placeholder="여기에 붙여 넣기"></textarea>
+    <div id="chat-import-msg" class="alert" hidden></div>
+    <div><button class="btn btn-primary">가져오기</button></div></form>`);
+  $("#chat-import-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const msg = $("#chat-import-msg");
+    e.submitter.disabled = true;
+    try {
+      const r = await api({ action: "importChats", rows: parseTsv($("#chat-import-text").value) });
+      const j = await r.json().catch(() => ({}));
+      msg.hidden = false;
+      if (!r.ok || j.kind === "unknown") {
+        msg.className = "alert alert-err";
+        msg.textContent = j.message || "머리글 줄(대화번호로 시작)을 찾지 못했습니다. 대화목록 또는 대화내용 탭을 머리글까지 포함해 복사해 주세요.";
+        return;
+      }
+      msg.className = "alert alert-info";
+      msg.textContent = j.kind === "list" ? `대화 ${j.added}건의 기관·담당자 정보를 넣었습니다.` : `대화 ${j.sessions}건에서 말 ${j.added}줄을 가져왔습니다.${j.skipped ? ` ${j.skipped}줄은 이미 있어 건너뛰었습니다.` : ""}`;
+      $("#chat-import-text").value = "";
+      loadChats();
+    } finally {
+      e.submitter.disabled = false;
+    }
+  });
+});
