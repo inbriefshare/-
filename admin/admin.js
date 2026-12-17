@@ -1268,10 +1268,11 @@ function renderChats() {
   $("#chat-empty").hidden = list.length > 0;
   $("#chat-list").innerHTML = list
     .map(
-      (c) => `<li data-chat="${esc(c.id)}" aria-selected="${c.id === CHAT_ID}">
+      (c) => `<li data-chat="${esc(c.id)}" aria-selected="${c.id === CHAT_ID}" class="${c.quote_no ? "has-quote" : ""}">
         <div class="top"><span class="org ${c.org ? "" : "none"}">${esc(c.org || "소속 미입력")}${c.contact_name ? ` <small class="hint">${esc(c.contact_name)}</small>` : ""}</span><time>${ymd(c.last_at)} ${chatTime(c.last_at)}</time></div>
+        ${c.quote_no ? `<div class="quote-line"><span class="chip quote">✓ 견적 요청</span><span>${esc(c.quote_no)}</span>${c.deal_id ? `<span class="hint">· 거래 목록에 있음</span>` : ""}</div>` : ""}
         <div class="q">${esc(c.first_q || "")}</div>
-        <div class="meta">${c.quote_no ? `<span class="chip quote">견적 요청</span>` : ""}<span>메시지 ${c.msgs}</span>${c.email ? `<span>· ${esc(c.email)}</span>` : ""}</div>
+        <div class="meta"><span>메시지 ${c.msgs}</span>${c.email ? `<span>· ${esc(c.email)}</span>` : ""}</div>
       </li>`,
     )
     .join("");
@@ -1286,7 +1287,7 @@ async function openChat(id, quoteNo) {
   const c = j.chat;
   CHAT_ID = c.id;
   document.querySelectorAll("#chat-list li").forEach((li) => li.setAttribute("aria-selected", li.dataset.chat === CHAT_ID));
-  const facts = [["담당자", c.contact_name], ["연락처", c.phone], ["이메일", c.email], ["접수번호", c.quote_no]].filter(([, v]) => v);
+  const facts = [["담당자", c.contact_name], ["연락처", c.phone], ["이메일", c.email]].filter(([, v]) => v);
   let day = "";
   const body = j.messages
     .map((m) => {
@@ -1297,7 +1298,7 @@ async function openChat(id, quoteNo) {
       return `${sep}${m.user_text ? `<div class="who user">방문자</div><div class="bubble user">${esc(m.user_text)}${t}</div>` : ""}${m.bot_text ? `<div class="who bot">챗봇</div><div class="bubble bot">${esc(m.bot_text)}${t}</div>` : ""}`;
     })
     .join("");
-  $("#chat-view").innerHTML = `<div class="chat-head"><div><h2>${esc(c.org || "소속 미입력")}</h2><dl>${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></div>
+  $("#chat-view").innerHTML = `<div class="chat-head"><div><h2>${esc(c.org || "소속 미입력")}${c.quote_no ? ` <span class="chip quote big">✓ 견적 요청 ${esc(c.quote_no)}</span>` : ` <span class="chip">견적 요청 없음</span>`}</h2><dl>${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></div>
       ${c.deal_id ? `<button type="button" class="btn btn-sm" id="chat-deal">거래 열기</button>` : ""}</div>
     <div class="chat-body">${body || `<div class="empty">주고받은 말이 없습니다.</div>`}</div>`;
   const b = $("#chat-view .chat-body");
