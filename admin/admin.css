@@ -311,3 +311,4 @@ button.src.hist-open{white-space:nowrap}
 #history .section-title .hint{display:block;margin-top:2px}
 #history .money-list li{flex-wrap:wrap;row-gap:4px}
 #history .money-list li b,#history .money-list li .mode,#history .money-list li .link,#history .money-list li .merge-pick{white-space:nowrap}
+.grp-hidden{font-size:.6875rem;font-weight:400}

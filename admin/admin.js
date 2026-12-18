@@ -390,11 +390,13 @@ function renderDeals() {
   }
   $("#deal-rows").innerHTML = [...groups.entries()]
     .map(([k, list]) => {
-      if (list.length === 1) return dealRow(list[0], 0, unmergedOthers(list));
+      // 합계는 보고 있는 탭과 상관없이 묶음 전체(완료 포함, 무시한 거래만 뺌)로 낸다
+      const all = DEALS.filter((d) => !d.ignored_at && orgKey(d.org_name) === k);
+      if (list.length === 1 && all.length <= 1) return dealRow(list[0], 0, unmergedOthers(list));
       // 묶음 안은 먼저 들어온 거래(원 거래)부터, 추가 주문이 아래로
       const kids = [...list].sort((x, y) => new Date(x.created_at) - new Date(y.created_at));
       const open = !COLLAPSED.has(k);
-      return groupRow(k, kids, open) + (open ? kids.map((d) => dealRow(d, -1)).join("") : "");
+      return groupRow(k, kids, open, all) + (open ? kids.map((d) => dealRow(d, -1)).join("") : "");
     })
     .join("");
 }
@@ -410,8 +412,9 @@ function stageText(d) {
   const inv = d.steps.doc_invoice ? `계산서 ${mdOf(kstYmd(new Date(d.steps.doc_invoice.at)))} 발행` : d.invoices?.length ? `계산서 ${d.invoices.filter((i) => i.issued_at).length}/${d.invoices.length}` : d.invoice_date ? `계산서 ${mdOf(d.invoice_date)} 예정` : "";
   return [base, inv].filter(Boolean).join(" · ");
 }
-function groupRow(k, kids, open) {
-  const live = kids.filter((d) => !d.ignored_at);
+function groupRow(k, kids, open, all) {
+  const live = all.length ? all : kids.filter((d) => !d.ignored_at);
+  const hidden = live.filter((d) => !kids.includes(d)).length;
   const total = live.reduce((s, d) => s + amt(d), 0);
   const steps = [["confirm", "확정"], ["ship", "발송"], ["doc_invoice", "계산서"], ["paid", "입금"], ["done", "완료"]]
     .map(([s, l]) => `${l} ${live.filter((d) => d.steps[s]).length}/${live.length}`).join(" · ");
@@ -422,10 +425,10 @@ function groupRow(k, kids, open) {
   return `<tr class="group-head" data-org="${esc(k)}">
       <td class="c"></td>
       <td>${dates[0] === dates[1] ? dates[0] : `${dates[0]}~<br>${dates[1]}`}</td>
-      <td><span class="org-name">${esc(names[0])}</span>${names.length > 1 ? `<span class="note-badge">외 이름 ${names.length - 1}</span>` : ""}<span class="src grp-count">${kids.length}건 묶음</span>${badges}<button type="button" class="grp" data-org="${esc(k)}" aria-expanded="${open}">${open ? "▾ 접기" : "▸ 펼치기"}</button>${lines}</td>
+      <td><span class="org-name">${esc(names[0])}</span>${names.length > 1 ? `<span class="note-badge">외 이름 ${names.length - 1}</span>` : ""}<span class="src grp-count">${live.length}건 묶음</span>${badges}<button type="button" class="grp" data-org="${esc(k)}" aria-expanded="${open}">${open ? "▾ 접기" : "▸ 펼치기"}</button>${lines}</td>
       <td class="contact muted">합계</td>
       <td class="num"><b>${qtyText(sumQty(live))}</b></td>
-      <td class="num"><b>${won(total)}</b><small class="muted"> (${live.length}건)</small></td>
+      <td class="num"><b>${won(total)}</b><small class="muted"> (${live.length}건)</small>${hidden ? `<div class="muted grp-hidden" title="다른 탭(완료 등)에 있는 거래도 합계에 들어 있습니다">이 탭 밖 ${hidden}건 포함</div>` : ""}</td>
       <td colspan="${COLS.length + 3}" class="grp-steps">${steps}</td></tr>`;
 }
 // 미반영 견적: 이 거래에 '이력만'으로 합친 견적 + 아직 합치지 않은 같은 기관 문의(이 묶음 밖)
@@ -443,7 +446,9 @@ function histBadge(list) {
 }
 function looseBadge(list) {
   const ids = new Set(list.map((d) => d.id));
-  const loose = DEALS.filter((x) => !ids.has(x.id) && !x.ignored_at && !isDone(x) && list.some((d) => !d.ignored_at && sameOrgWhy(d, x)));
+  const keys = new Set(list.map((d) => orgKey(d.org_name)));
+  // 같은 이름(묶음)은 이미 합계에 들어 있으니, 이름은 다르지만 같은 이메일·전화 등으로 보이는 문의만
+  const loose = DEALS.filter((x) => !ids.has(x.id) && !keys.has(orgKey(x.org_name)) && !x.ignored_at && !isDone(x) && list.some((d) => !d.ignored_at && sameOrgWhy(d, x)));
   if (!loose.length) return "";
   {
     const t = loose.map((x) => `${ymd(x.created_at)} ${x.org_name} ${qtyPlain(x)} · ${won(amt(x))}원`).join("\n");
