@@ -390,18 +390,41 @@ function renderDeals() {
   }
   $("#deal-rows").innerHTML = [...groups.entries()]
     .map(([k, list]) => {
-      // 합계는 보고 있는 탭과 상관없이 묶음 전체(완료 포함, 무시한 거래만 뺌)로 낸다
+      const byDate = (x, y) => new Date(x.created_at) - new Date(y.created_at);
+      // 묶음 = 이번 진행 건만: 완료 안 된 거래 + 그 거래들과 접수일 90일 이내인 완료 거래. 무시한 거래는 뺀다.
       const all = DEALS.filter((d) => !d.ignored_at && orgKey(d.org_name) === k);
-      if (list.length === 1 && all.length <= 1) return dealRow(list[0], 0, unmergedOthers(list));
-      // 묶음 안은 먼저 들어온 거래(원 거래)부터, 추가 주문이 아래로
-      const kids = [...list].sort((x, y) => new Date(x.created_at) - new Date(y.created_at));
+      const cur = currentOf(all);
+      const past = all.filter((d) => !cur.includes(d)).sort(byDate);
+      const tabCur = list.filter((d) => cur.includes(d)).sort(byDate);
+      // 이 탭에 이번 진행 건이 없으면(완료·무시 탭의 옛 거래 등) 묶지 않고 그대로
+      if (!tabCur.length) return list.map((d) => dealRow(d, 0, unmergedOthers([d]))).join("");
+      const pastOpen = PAST_OPEN.has(k);
+      const pastRows = pastOpen ? past.map((d) => dealRow(d, -1, "", true)).join("") : "";
+      const link = pastLink(k, past, pastOpen);
+      if (cur.length < 2) return dealRow(tabCur[0], 0, unmergedOthers(tabCur) + link) + pastRows;
       const open = !COLLAPSED.has(k);
-      return groupRow(k, kids, open, all) + (open ? kids.map((d) => dealRow(d, -1)).join("") : "");
+      return groupRow(k, tabCur, open, cur, link) + (open ? tabCur.map((d) => dealRow(d, -1)).join("") : "") + pastRows;
     })
     .join("");
 }
 
 // ── 묶음 줄: 같은 기관 거래 여러 건의 합계
+const GROUP_DAYS = 90;
+// 이번 진행 건: 완료 안 된 거래 전부 + 그 거래와 접수일 90일 이내인 완료 거래. 진행 중인 거래가 하나도 없으면 가장 최근 거래 기준.
+function currentOf(all) {
+  if (!all.length) return [];
+  let anchors = all.filter((d) => !isDone(d));
+  if (!anchors.length) anchors = [all.reduce((a, b) => (new Date(b.created_at) > new Date(a.created_at) ? b : a))];
+  const near = (d) => anchors.some((x) => Math.abs(new Date(d.created_at) - new Date(x.created_at)) <= GROUP_DAYS * 864e5);
+  return all.filter((d) => !isDone(d) || anchors.includes(d) || near(d));
+}
+// 합계에서 뺀 옛 완료 거래: '지난 거래 N건' 링크, 누르면 회색 줄로 펼침
+const PAST_OPEN = new Set();
+function pastLink(k, past, open) {
+  if (!past.length) return "";
+  const t = past.map((d) => `${ymd(d.created_at)} ${qtyPlain(d)} · ${won(amt(d))}원`).join("\n");
+  return `<button type="button" class="past-toggle" data-org="${esc(k)}" aria-expanded="${open}" title="${esc(`합계에 넣지 않은 지난 거래(완료, 90일 넘게 떨어짐):\n${t}`)}">${open ? "▾" : "▸"} 지난 거래 ${past.length}건</button>`;
+}
 const QTY_KEYS = ["v1", "v2", "v3", "b1", "b2", "b3"];
 const sumQty = (list) => ({ qty: Object.fromEntries(QTY_KEYS.map((k) => [k, list.reduce((s, d) => s + (d.qty?.[k] || 0), 0)])) });
 // 지금 어느 단계까지 왔나: '입금' > '발송' > '확정' > '견적' (완료면 '완료')
@@ -412,7 +435,7 @@ function stageText(d) {
   const inv = d.steps.doc_invoice ? `계산서 ${mdOf(kstYmd(new Date(d.steps.doc_invoice.at)))} 발행` : d.invoices?.length ? `계산서 ${d.invoices.filter((i) => i.issued_at).length}/${d.invoices.length}` : d.invoice_date ? `계산서 ${mdOf(d.invoice_date)} 예정` : "";
   return [base, inv].filter(Boolean).join(" · ");
 }
-function groupRow(k, kids, open, all) {
+function groupRow(k, kids, open, all, link = "") {
   const live = all.length ? all : kids.filter((d) => !d.ignored_at);
   const hidden = live.filter((d) => !kids.includes(d)).length;
   const total = live.reduce((s, d) => s + amt(d), 0);
@@ -425,7 +448,7 @@ function groupRow(k, kids, open, all) {
   return `<tr class="group-head" data-org="${esc(k)}">
       <td class="c"></td>
       <td>${dates[0] === dates[1] ? dates[0] : `${dates[0]}~<br>${dates[1]}`}</td>
-      <td><span class="org-name">${esc(names[0])}</span>${names.length > 1 ? `<span class="note-badge">외 이름 ${names.length - 1}</span>` : ""}<span class="src grp-count">${live.length}건 묶음</span>${badges}<button type="button" class="grp" data-org="${esc(k)}" aria-expanded="${open}">${open ? "▾ 접기" : "▸ 펼치기"}</button>${lines}</td>
+      <td><span class="org-name">${esc(names[0])}</span>${names.length > 1 ? `<span class="note-badge">외 이름 ${names.length - 1}</span>` : ""}<span class="src grp-count">${live.length}건 묶음</span>${badges}${link}<button type="button" class="grp" data-org="${esc(k)}" aria-expanded="${open}">${open ? "▾ 접기" : "▸ 펼치기"}</button>${lines}</td>
       <td class="contact muted">합계</td>
       <td class="num"><b>${qtyText(sumQty(live))}</b></td>
       <td class="num"><b>${won(total)}</b><small class="muted"> (${live.length}건)</small>${hidden ? `<div class="muted grp-hidden" title="다른 탭(완료 등)에 있는 거래도 합계에 들어 있습니다">이 탭 밖 ${hidden}건 포함</div>` : ""}</td>
@@ -457,11 +480,11 @@ function looseBadge(list) {
 }
 
 // more: 0 = 혼자인 거래, -1 = 묶음 안 └ 줄. extra = 혼자인 거래에 붙일 배지
-function dealRow(d, more = 0, extra = "") {
+function dealRow(d, more = 0, extra = "", past = false) {
   const stale = staleDays(d);
   const zero = !d.total && qtySum(d) > 0;
   const fresh = isFresh(d);
-  const cls = [d.ignored_at && "ignored", d.starred_at && "starred", fresh && "fresh", more < 0 && "child"].filter(Boolean).join(" ");
+  const cls = [d.ignored_at && "ignored", d.starred_at && "starred", fresh && "fresh", more < 0 && "child", past && "past"].filter(Boolean).join(" ");
   return `<tr data-id="${d.id}" class="${cls}">
       <td class="c">${more < 0 ? "" : `<button type="button" class="row-star" data-star="${d.starred_at ? 0 : 1}" aria-pressed="${Boolean(d.starred_at)}" title="${d.starred_at ? `관심 기관 해제 (${esc(d.starred_by || "")} 표시)` : "관심 기관으로 맨 위에 올리기"}" aria-label="별표">${d.starred_at ? "★" : "☆"}</button>`}</td>
       <td>${ymd(d.created_at)}</td>
@@ -663,6 +686,13 @@ $("#deal-rows").addEventListener("click", (e) => {
   if (!tr) return;
   const id = Number(tr.dataset.id);
   if (e.target.closest("a.tel")) return;
+  const pastBtn = e.target.closest(".past-toggle");
+  if (pastBtn) {
+    e.stopPropagation();
+    const org = pastBtn.dataset.org;
+    PAST_OPEN.has(org) ? PAST_OPEN.delete(org) : PAST_OPEN.add(org);
+    return renderDeals();
+  }
   const grp = e.target.closest(".grp");
   if (grp) {
     e.stopPropagation();
