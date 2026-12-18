@@ -267,7 +267,8 @@ const DOCS = [
   ["doc_cert", "이수증"],
 ];
 let DEALS = [];
-const EXPANDED = new Set();
+// 묶음 접기는 사용자가 고른 것만 기억한다 (기본은 펼침)
+const COLLAPSED = new Set(JSON.parse(localStorage.getItem("collapsedOrgs") || "[]"));
 let TAB = "open";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 // 올해 건은 12/10, 지난해 건은 25.8/11 처럼 연도를 붙인다
@@ -380,27 +381,83 @@ function renderDeals() {
         ${[["컬러", "v"], ["흑백", "b"]].map(([l, p]) => `<b>${l}</b>${[1, 2, 3].map((i) => `<div class="value">${won(unshipped[p + i])}<small>권</small></div>`).join("")}`).join("")}</div></div>`;
   const rows = filtered();
   $("#deals-empty").hidden = rows.length > 0;
-  // 같은 기관은 한 줄로 묶는다. 맨 위(별표·최근) 거래가 대표 줄이고, 나머지는 펼치면 아래에 보인다.
+  // 같은 기관은 묶는다. 2건 이상이면 맨 위에 묶음 줄(합계 권수·금액·진행 현황)을 두고, 건별 거래는 └ 줄로 늘 펼쳐 보인다(접기는 사용자가 고를 때만).
   const groups = new Map();
   for (const d of rows) {
     const k = orgKey(d.org_name);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(d);
   }
-  $("#deal-rows").innerHTML = [...groups.values()]
-    .map(([head, ...rest]) => {
-      const open = EXPANDED.has(orgKey(head.org_name));
-      return dealRow(head, rest.length, open, rest) + (open ? rest.map((d) => dealRow(d, -1)).join("") : "");
+  $("#deal-rows").innerHTML = [...groups.entries()]
+    .map(([k, list]) => {
+      // 합계는 보고 있는 탭과 상관없이 묶음 전체(완료 포함, 무시한 거래만 뺌)로 낸다
+      const all = DEALS.filter((d) => !d.ignored_at && orgKey(d.org_name) === k);
+      if (list.length === 1 && all.length <= 1) return dealRow(list[0], 0, unmergedOthers(list));
+      // 묶음 안은 먼저 들어온 거래(원 거래)부터, 추가 주문이 아래로
+      const kids = [...list].sort((x, y) => new Date(x.created_at) - new Date(y.created_at));
+      const open = !COLLAPSED.has(k);
+      return groupRow(k, kids, open, all) + (open ? kids.map((d) => dealRow(d, -1)).join("") : "");
     })
     .join("");
 }
 
-// 접힌 하위 거래의 상태 요약: '외 2건 · 완료 1'
-function restSummary(rest) {
-  const done = rest.filter(isDone).length;
-  return done ? ` · 완료 ${done}` : "";
+// ── 묶음 줄: 같은 기관 거래 여러 건의 합계
+const QTY_KEYS = ["v1", "v2", "v3", "b1", "b2", "b3"];
+const sumQty = (list) => ({ qty: Object.fromEntries(QTY_KEYS.map((k) => [k, list.reduce((s, d) => s + (d.qty?.[k] || 0), 0)])) });
+// 지금 어느 단계까지 왔나: '입금' > '발송' > '확정' > '견적' (완료면 '완료')
+function stageText(d) {
+  if (d.steps.done) return "완료";
+  const last = [["paid", "입금"], ["ship", "발송"], ["confirm", "확정"], ["quote", "견적"]].find(([k]) => d.steps[k]);
+  const base = last ? last[1] : d.paid_amount > 0 ? "일부 입금" : "단계 없음";
+  const inv = d.steps.doc_invoice ? `계산서 ${mdOf(kstYmd(new Date(d.steps.doc_invoice.at)))} 발행` : d.invoices?.length ? `계산서 ${d.invoices.filter((i) => i.issued_at).length}/${d.invoices.length}` : d.invoice_date ? `계산서 ${mdOf(d.invoice_date)} 예정` : "";
+  return [base, inv].filter(Boolean).join(" · ");
 }
-function dealRow(d, more = 0, open = false, rest = []) {
+function groupRow(k, kids, open, all) {
+  const live = all.length ? all : kids.filter((d) => !d.ignored_at);
+  const hidden = live.filter((d) => !kids.includes(d)).length;
+  const total = live.reduce((s, d) => s + amt(d), 0);
+  const steps = [["confirm", "확정"], ["ship", "발송"], ["doc_invoice", "계산서"], ["paid", "입금"], ["done", "완료"]]
+    .map(([s, l]) => `${l} ${live.filter((d) => d.steps[s]).length}/${live.length}`).join(" · ");
+  const names = [...new Set(kids.map((d) => d.org_name))];
+  const badges = open ? looseBadge(kids) : unmergedOthers(kids);
+  const lines = open ? "" : `<div class="grp-lines">${kids.map((d) => `<div>└ ${ymd(d.created_at)} <b>${qtyPlain(d)}</b> ${won(amt(d))} · ${esc(stageText(d))}</div>`).join("")}</div>`;
+  const dates = [ymd(kids[0].created_at), ymd(kids[kids.length - 1].created_at)];
+  return `<tr class="group-head" data-org="${esc(k)}">
+      <td class="c"></td>
+      <td>${dates[0] === dates[1] ? dates[0] : `${dates[0]}~<br>${dates[1]}`}</td>
+      <td><span class="org-name">${esc(names[0])}</span>${names.length > 1 ? `<span class="note-badge">외 이름 ${names.length - 1}</span>` : ""}<span class="src grp-count">${live.length}건 묶음</span>${badges}<button type="button" class="grp" data-org="${esc(k)}" aria-expanded="${open}">${open ? "▾ 접기" : "▸ 펼치기"}</button>${lines}</td>
+      <td class="contact muted">합계</td>
+      <td class="num"><b>${qtyText(sumQty(live))}</b></td>
+      <td class="num"><b>${won(total)}</b><small class="muted"> (${live.length}건)</small>${hidden ? `<div class="muted grp-hidden" title="다른 탭(완료 등)에 있는 거래도 합계에 들어 있습니다">이 탭 밖 ${hidden}건 포함</div>` : ""}</td>
+      <td colspan="${COLS.length + 3}" class="grp-steps">${steps}</td></tr>`;
+}
+// 미반영 견적: 이 거래에 '이력만'으로 합친 견적 + 아직 합치지 않은 같은 기관 문의(이 묶음 밖)
+const qtyBrief = (q) => QTY_KEYS.filter((k) => q?.[k]).map((k) => `${k[0] === "b" ? "흑백 " : ""}${k[1]}권 ${won(q[k])}`).join(", ") || "0권";
+const isSum = (m) => m.merge_mode === "sum";
+const unmergedOthers = (list) => histBadge(list) + looseBadge(list);
+function histBadge(list) {
+  const hist = list.flatMap((d) => (d.merged || []).filter((m) => !isSum(m)).map((m) => ({ ...m, parent: d.id })));
+  if (!hist.length) return "";
+  {
+    const t = hist.map((m) => `${ymd(m.created_at)} ${qtyBrief(m.qty)} · ${won(m.contract_amount ?? m.total)}원${m.quote_no ? ` (${m.quote_no})` : ""}`).join("\n");
+    const one = hist.length === 1 ? ` (${qtyBrief(hist[0].qty)}·${won(hist[0].contract_amount ?? hist[0].total)})` : "";
+    return `<button type="button" class="src warn hist-open" data-deal="${hist[0].parent}" title="${esc(`권수에 안 들어간 견적 이력:\n${t}\n누르면 견적 이력에서 '권수 합산'으로 바꿀 수 있습니다`)}">미반영 견적 ${hist.length}건${one}</button>`;
+  }
+}
+function looseBadge(list) {
+  const ids = new Set(list.map((d) => d.id));
+  const keys = new Set(list.map((d) => orgKey(d.org_name)));
+  // 같은 이름(묶음)은 이미 합계에 들어 있으니, 이름은 다르지만 같은 이메일·전화 등으로 보이는 문의만
+  const loose = DEALS.filter((x) => !ids.has(x.id) && !keys.has(orgKey(x.org_name)) && !x.ignored_at && !isDone(x) && list.some((d) => !d.ignored_at && sameOrgWhy(d, x)));
+  if (!loose.length) return "";
+  {
+    const t = loose.map((x) => `${ymd(x.created_at)} ${x.org_name} ${qtyPlain(x)} · ${won(amt(x))}원`).join("\n");
+    return `<button type="button" class="src warn hist-open" data-deal="${list[0].id}" title="${esc(`아직 합치지 않은 같은 기관 문의:\n${t}`)}">합칠 문의 ${loose.length}건</button>`;
+  }
+}
+
+// more: 0 = 혼자인 거래, -1 = 묶음 안 └ 줄. extra = 혼자인 거래에 붙일 배지
+function dealRow(d, more = 0, extra = "") {
   const stale = staleDays(d);
   const zero = !d.total && qtySum(d) > 0;
   const fresh = isFresh(d);
@@ -408,7 +465,7 @@ function dealRow(d, more = 0, open = false, rest = []) {
   return `<tr data-id="${d.id}" class="${cls}">
       <td class="c">${more < 0 ? "" : `<button type="button" class="row-star" data-star="${d.starred_at ? 0 : 1}" aria-pressed="${Boolean(d.starred_at)}" title="${d.starred_at ? `관심 기관 해제 (${esc(d.starred_by || "")} 표시)` : "관심 기관으로 맨 위에 올리기"}" aria-label="별표">${d.starred_at ? "★" : "☆"}</button>`}</td>
       <td>${ymd(d.created_at)}</td>
-      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${TYPES[d.deal_type] ? `<span class="src type">${TYPES[d.deal_type]}</span>` : ""}${d.merged?.length ? `<span class="note-badge" title="합친 견적 이력">이력 ${d.merged.length}</span>` : ""}${d.production ? `<span class="src prod">제작 · ${d.steps.print ? "인쇄 완료" : "인쇄 전"}</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more > 0 ? `<button type="button" class="grp" data-org="${esc(orgKey(d.org_name))}" aria-expanded="${open}">${open ? "▾ 접기" : `▸ 외 ${more}건${restSummary(rest)}`}</button>` : ""}</td>
+      <td>${more < 0 ? '<span class="child-mark">└</span>' : ""}<span class="org-name">${esc(d.org_name)}</span>${fresh ? '<span class="src new">NEW</span>' : ""}${d.source === "chatbot" || d.source === "sheet" ? '<span class="src">챗봇</span>' : ""}${d.company_code && d.company_code !== "A" ? `<span class="src">${esc(d.company_code)}</span>` : ""}${TYPES[d.deal_type] ? `<span class="src type">${TYPES[d.deal_type]}</span>` : ""}${d.merged?.filter(isSum).length ? `<span class="note-badge" title="권수에 합산한 견적">합산 ${d.merged.filter(isSum).length}</span>` : ""}${d.production ? `<span class="src prod">제작 · ${d.steps.print ? "인쇄 완료" : "인쇄 전"}</span>` : ""}${stale ? `<span class="src warn" title="견적 보낸 뒤 확정 소식이 없습니다">견적 ${stale}일째</span>` : ""}${zero ? '<span class="src warn">금액 확인</span>' : ""}${d.note_count ? `<span class="note-badge">메모 ${d.note_count}</span>` : ""}${d.file_count ? `<span class="note-badge">파일 ${d.file_count}</span>` : ""}${more < 0 ? histBadge([d]) : extra}</td>
       <td class="contact">${esc(d.contact_name)}${d.phone ? `<a href="${telHref(d.phone)}" class="tel">${esc(d.phone)}</a>` : ""}</td>
       <td class="num">${qtyText(d)}</td>
       <td class="num">${d.contract_amount != null && d.contract_amount !== d.total ? `<span class="amt-fixed" title="확정 금액 (견적 ${won(d.total)}원)">${won(d.contract_amount)}<small>확정</small></span>` : won(d.total)}</td>
@@ -610,7 +667,20 @@ $("#deal-rows").addEventListener("click", (e) => {
   if (grp) {
     e.stopPropagation();
     const org = grp.dataset.org;
-    EXPANDED.has(org) ? EXPANDED.delete(org) : EXPANDED.add(org);
+    COLLAPSED.has(org) ? COLLAPSED.delete(org) : COLLAPSED.add(org);
+    localStorage.setItem("collapsedOrgs", JSON.stringify([...COLLAPSED]));
+    return renderDeals();
+  }
+  const hist = e.target.closest(".hist-open");
+  if (hist) {
+    e.stopPropagation();
+    return openDeal(DEALS.find((x) => x.id === Number(hist.dataset.deal)), "history");
+  }
+  if (!tr.dataset.id) {
+    // 묶음 줄을 누르면 접기/펼치기
+    const org = tr.dataset.org;
+    COLLAPSED.has(org) ? COLLAPSED.delete(org) : COLLAPSED.add(org);
+    localStorage.setItem("collapsedOrgs", JSON.stringify([...COLLAPSED]));
     return renderDeals();
   }
   const ball = e.target.closest(".ball");
@@ -824,6 +894,7 @@ function openDeal(d, focusDocs) {
       closeSheet();
     });
     if (focusDocs === "money") $("#money").scrollIntoView();
+    else if (focusDocs === "history") $("#history")?.scrollIntoView();
     else if (focusDocs) $("#sheet-body .steps").scrollIntoView();
   } else {
     wireOrgSuggest();
@@ -941,11 +1012,11 @@ function historyHtml(d) {
   const others = DEALS.filter((x) => x.id !== d.id && sameOrgWhy(d, x));
   if (!merged.length && !others.length) return "";
   const src = (x) => ({ chatbot: "챗봇", sheet: "챗봇", sheet_demand: "수요 문의" })[x.source] || "직접";
-  return `<div id="history"><p class="section-title">견적 이력 <span class="hint">같은 기관의 중복 문의를 이 거래 아래로 합칩니다. 원본은 지우지 않습니다</span></p>
+  return `<div id="history"><p class="section-title">견적 이력 <span class="hint">같은 기관의 문의를 이 거래 아래로 합칩니다. '권수 합산'은 이 거래 권수·금액에 더하고, '이력만'은 기록으로만 둡니다. 원본은 지우지 않습니다</span></p>
     <ul class="money-list">${merged
-      .map((m) => `<li><span>${ymd(m.created_at)}</span><b>${qtyText(m)}권 · ${won(m.total)}원</b><span class="hint">${m.org_name && m.org_name !== d.org_name ? `${esc(m.org_name)} · ` : ""}${src(m)}${m.memo ? ` · ${esc(memoSummary(m.memo).slice(0, 40))}` : ""}</span><button type="button" class="link" data-unmerge="${m.id}">분리</button></li>`)
+      .map((m) => `<li class="${isSum(m) ? "sum" : "hist"}"><span>${ymd(m.created_at)}</span><b>${qtyText(m)}권 · ${won(m.total)}원</b><span class="hint">${m.quote_no ? `${esc(m.quote_no)} · ` : ""}${m.org_name && m.org_name !== d.org_name ? `${esc(m.org_name)} · ` : ""}${src(m)}${m.memo ? ` · ${esc(memoSummary(m.memo).slice(0, 40))}` : ""}</span><span class="mode ${isSum(m) ? "on" : "warn"}">${isSum(m) ? "권수 합산됨" : "이력만 (권수 미반영)"}</span><button type="button" class="link" data-mode="${isSum(m) ? "history" : "sum"}" data-id="${m.id}">${isSum(m) ? "이력만으로" : "권수 합산"}</button><button type="button" class="link" data-unmerge="${m.id}">분리</button></li>`)
       .join("")}${others
-      .map((x) => `<li class="other"><span>${ymd(x.created_at)}</span><b>${qtyText(x)}권 · ${won(amt(x))}원</b><span class="hint">${x.org_id !== d.org_id ? `${esc(x.org_name)} · ${sameOrgWhy(d, x)} · ` : ""}${src(x)}${x.ignored_at ? " · 무시됨" : ""}${Object.keys(x.steps).length ? " · 체크 기록 있음" : ""}</span><button type="button" class="link" data-merge="${x.id}">이 거래로 합치기</button></li>`)
+      .map((x) => `<li class="other"><span>${ymd(x.created_at)}</span><b>${qtyText(x)}권 · ${won(amt(x))}원</b><span class="hint">${x.org_id !== d.org_id ? `${esc(x.org_name)} · ${sameOrgWhy(d, x)} · ` : ""}${src(x)}${x.ignored_at ? " · 무시됨" : ""}${Object.keys(x.steps).length ? " · 체크 기록 있음" : ""}</span><span class="merge-pick">이 거래로 합치기: <button type="button" class="link" data-merge="${x.id}" data-how="sum" title="이 거래 권수·견적 금액에 더해 같이 진행합니다. 원래 견적번호·권수·금액은 메모와 견적 이력에 남습니다">권수 합산(같이 진행)</button> <button type="button" class="link" data-merge="${x.id}" data-how="history" title="권수에는 넣지 않고 기록으로만 둡니다">이력만</button></span></li>`)
       .join("")}</ul><div id="hist-err" class="alert alert-err" hidden style="margin-top:8px"></div></div>`;
 }
 function wireHistory(d) {
@@ -954,15 +1025,22 @@ function wireHistory(d) {
   box.addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b) return;
-    const body = b.dataset.merge ? { action: "merge", id: Number(b.dataset.merge), into: d.id } : b.dataset.unmerge ? { action: "unmerge", id: Number(b.dataset.unmerge) } : null;
+    const body = b.dataset.merge
+      ? { action: "merge", id: Number(b.dataset.merge), into: d.id, mode: b.dataset.how }
+      : b.dataset.mode
+        ? { action: "mergeMode", id: Number(b.dataset.id), mode: b.dataset.mode }
+        : b.dataset.unmerge
+          ? { action: "unmerge", id: Number(b.dataset.unmerge) }
+          : null;
     if (!body) return;
     const r = await api(body);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return showErr($("#hist-err"), j.message || "처리하지 못했습니다.");
     await loadDeals();
     const nd = DEALS.find((x) => x.id === d.id);
-    if (nd) openDeal(nd);
-    toast(b.dataset.merge ? "견적 이력으로 합쳤습니다" : "따로 떼어 냈습니다");
+    if (nd) openDeal(nd, "history");
+    const sum = body.mode === "sum";
+    toast(body.action === "unmerge" ? "따로 떼어 냈습니다" : sum ? "권수·금액에 합산했습니다 (메모에 원래 견적 기록)" : "견적 이력으로만 남겼습니다");
   });
 }
 

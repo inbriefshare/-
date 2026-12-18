@@ -117,6 +117,9 @@ create index if not exists quote_log_created on quote_log(created_at desc);
 alter table deals add column if not exists contract_amount int;
 alter table deals add column if not exists deal_type text not null default '';
 alter table deals add column if not exists merged_into int references deals(id) on delete set null;
+-- 합칠 때 '권수 합산(같이 진행)'이면 sum, '이력만'이면 history(예전 합치기는 비어 있음 = 이력만). 합산한 권수·금액은 merge_add에 남겨 분리 때 그대로 뺀다.
+alter table deals add column if not exists merge_mode text not null default '';
+alter table deals add column if not exists merge_add jsonb;
 create table if not exists payments (
   id serial primary key,
   deal_id int not null references deals(id) on delete cascade,

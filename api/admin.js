@@ -16,7 +16,7 @@ const DEAL_SQL = `select d.*, c.code as company_code, c.name as company_name, o.
   exists(select 1 from deal_files f where f.deal_id = d.id and f.name ~ '고유번호|사업자') as has_regno_file,
   coalesce((select json_agg(x order by x.paid_on, x.id) from (select id, amount, paid_on, memo, created_by from payments where deal_id = d.id) x), '[]') as payments,
   coalesce((select json_agg(x order by x.plan_date, x.id) from (select id, amount, plan_date, issued_at, issued_by from invoices where deal_id = d.id) x), '[]') as invoices,
-  coalesce((select json_agg(x order by x.created_at desc) from (select m.id, m.created_at, m.source, m.quote_no, m.qty, m.total, m.memo, mo.name as org_name from deals m join orgs mo on mo.id = m.org_id where m.merged_into = d.id) x), '[]') as merged
+  coalesce((select json_agg(x order by x.created_at desc) from (select m.id, m.created_at, m.source, m.quote_no, m.qty, m.total, m.contract_amount, m.memo, m.merge_mode, m.merge_add, mo.name as org_name from deals m join orgs mo on mo.id = m.org_id where m.merged_into = d.id) x), '[]') as merged
   from deals d join orgs o on o.id = d.org_id left join companies c on c.id = d.company_id`;
 
 // 청구 업체: id로 찾고, 없거나 DB가 없으면 기본 업체(A, 인브리프)
@@ -177,7 +177,7 @@ export default async function handler(req, res) {
     return sendPdf(res, pdf, fileSafe(`견적서_${company.name || "인브리프"}_${customer.org}_${quoteNo}.pdf`));
   }
 
-  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore", "star", "ball", "quoteLog", "quoteLogPdf", "addPayment", "deletePayment", "addInvoice", "issueInvoice", "deleteInvoice", "merge", "unmerge", "chats", "chat", "importChats"].includes(body.action)) {
+  if (["list", "createDeal", "updateDeal", "check", "org", "orgSearch", "addNote", "deleteNote", "deleteDeal", "companies", "saveCompany", "importSheet", "files", "uploadFile", "getFile", "deleteFile", "ignore", "star", "ball", "quoteLog", "quoteLogPdf", "addPayment", "deletePayment", "addInvoice", "issueInvoice", "deleteInvoice", "merge", "mergeMode", "unmerge", "chats", "chat", "importChats"].includes(body.action)) {
     if (!dbConfigured()) return res.status(503).json({ ok: false, message: "DB가 아직 연결되지 않았습니다." });
     try {
       return await dataAction(body, user, res);
@@ -476,15 +476,37 @@ async function dataAction(body, user, res) {
     // 같은 기관 중복 거래 합치기: 지우지 않고 대표 거래의 '견적 이력'으로 숨긴다. 분리하면 그대로 돌아온다.
     case "merge": {
       const into = Number(body.into) || 0;
-      const r = await q(`select id, org_id, merged_into from deals where id = any($1)`, [[id, into]]);
+      const mode = body.mode === "sum" ? "sum" : "history";
+      const r = await q(`select id, org_id, merged_into, merge_mode from deals where id = any($1)`, [[id, into]]);
       const a = r.rows.find((x) => x.id === id), b = r.rows.find((x) => x.id === into);
       // 이름이 조금 다른 같은 기관(띄어쓰기·괄호 지역명 등)도 합칠 수 있게 기관이 달라도 허용한다. 합쳐진 거래는 자기 기관 정보를 그대로 갖고 있다.
       if (!a || !b || id === into || b.merged_into) return res.status(400).json({ ok: false, message: "합칠 수 없는 거래입니다." });
-      await q(`update deals set merged_into = $2, updated_at = now() where id = $1 or merged_into = $1`, [id, into]);
+      // 이미 다른 거래에 합산돼 있던 건이면 먼저 그 거래에서 뺀다
+      if (a.merged_into) await undoSum(id, user?.name);
+      await q(`update deals set merged_into = $2, updated_at = now() where merged_into = $1`, [id, into]);
+      await q(`update deals set merged_into = $2, merge_mode = $3, merge_add = null, updated_at = now() where id = $1`, [id, into, mode]);
+      if (mode === "sum") await applySum(id, into, user?.name);
+      return res.status(200).json({ ok: true });
+    }
+    // 이미 합친 견적의 방식 바꾸기: 이력만 ↔ 권수 합산
+    case "mergeMode": {
+      const r = await q(`select id, merged_into, merge_mode from deals where id = $1`, [id]);
+      const a = r.rows[0];
+      if (!a?.merged_into) return res.status(400).json({ ok: false, message: "합쳐진 견적이 아닙니다." });
+      const mode = body.mode === "sum" ? "sum" : "history";
+      if ((a.merge_mode || "history") === mode) return res.status(200).json({ ok: true });
+      if (mode === "sum") {
+        await q(`update deals set merge_mode = 'sum', updated_at = now() where id = $1`, [id]);
+        await applySum(id, a.merged_into, user?.name);
+      } else {
+        await undoSum(id, user?.name);
+        await q(`update deals set merge_mode = 'history', updated_at = now() where id = $1`, [id]);
+      }
       return res.status(200).json({ ok: true });
     }
     case "unmerge": {
-      await q(`update deals set merged_into = null, updated_at = now() where id = $1`, [id]);
+      await undoSum(id, user?.name);
+      await q(`update deals set merged_into = null, merge_mode = '', updated_at = now() where id = $1`, [id]);
       return res.status(200).json({ ok: true });
     }
     case "deleteDeal": {
@@ -734,4 +756,40 @@ function sheetQty(kind, need) {
   if (!kinds.length) qty.v1 = num;
   else for (const k of kinds) qty[`v${k}`] = num;
   return qty;
+}
+
+// ── 견적 합산: 합친 견적의 권수·금액을 대표 거래에 더하고(확정 금액이 있으면 그것에도), 더한 값과 원래 견적번호를 메모에 남긴다.
+const QTY_KEYS = ["v1", "v2", "v3", "b1", "b2", "b3"];
+const QTY_LABEL = { v1: "1권", v2: "2권", v3: "3권", b1: "흑백 1권", b2: "흑백 2권", b3: "흑백 3권" };
+const qtyLine = (qty) => QTY_KEYS.filter((k) => qty?.[k]).map((k) => `${QTY_LABEL[k]} ${qty[k]}`).join(", ") || "0권";
+const wonStr = (n) => Number(n || 0).toLocaleString("ko-KR");
+const todayKst = () => new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric" }).format(new Date()).replace(/\.\s?/g, "/").replace(/\/$/, "");
+async function addMemoLine(dealId, line) {
+  await q(`update deals set memo = case when memo = '' then $2 else memo || E'\n' || $2 end, updated_at = now() where id = $1`, [dealId, line]);
+}
+async function applySum(id, into, user) {
+  const r = await q(`select id, quote_no, qty, total, contract_amount, created_at from deals where id = $1`, [id]);
+  const m = r.rows[0];
+  if (!m) return;
+  const qty = Object.fromEntries(QTY_KEYS.filter((k) => m.qty?.[k]).map((k) => [k, Number(m.qty[k]) || 0]));
+  const add = { qty, total: Number(m.total) || 0, contract: m.contract_amount ?? Number(m.total) ?? 0 };
+  const p = (await q(`select qty, total, contract_amount from deals where id = $1`, [into])).rows[0];
+  const pq = { ...(p.qty || {}) };
+  for (const k in qty) pq[k] = (Number(pq[k]) || 0) + qty[k];
+  const addContract = p.contract_amount != null;
+  await q(`update deals set qty = $2, total = total + $3, contract_amount = case when contract_amount is null then null else contract_amount + $4 end, updated_at = now() where id = $1`, [into, pq, add.total, add.contract]);
+  await q(`update deals set merge_add = $2 where id = $1`, [id, { ...add, contract: addContract ? add.contract : 0 }]);
+  await addMemoLine(into, `[합산 ${todayKst()} ${user || ""}] ${m.quote_no ? `견적번호 ${m.quote_no} · ` : ""}${qtyLine(qty)} · ${wonStr(add.total)}원을 이 거래에 더함 (원 견적은 견적 이력에 보관)`);
+}
+async function undoSum(id, user) {
+  const r = await q(`select id, quote_no, merged_into, merge_mode, merge_add from deals where id = $1`, [id]);
+  const m = r.rows[0];
+  if (!m?.merged_into || m.merge_mode !== "sum" || !m.merge_add) return;
+  const add = m.merge_add;
+  const p = (await q(`select qty from deals where id = $1`, [m.merged_into])).rows[0];
+  const pq = { ...(p?.qty || {}) };
+  for (const k in add.qty || {}) pq[k] = Math.max(0, (Number(pq[k]) || 0) - (Number(add.qty[k]) || 0));
+  await q(`update deals set qty = $2, total = greatest(0, total - $3), contract_amount = case when contract_amount is null then null else greatest(0, contract_amount - $4) end, updated_at = now() where id = $1`, [m.merged_into, pq, Number(add.total) || 0, Number(add.contract) || 0]);
+  await q(`update deals set merge_add = null where id = $1`, [id]);
+  await addMemoLine(m.merged_into, `[합산 해제 ${todayKst()} ${user || ""}] ${m.quote_no ? `견적번호 ${m.quote_no} · ` : ""}${qtyLine(add.qty)} · ${wonStr(add.total)}원을 이 거래에서 뺌`);
 }
